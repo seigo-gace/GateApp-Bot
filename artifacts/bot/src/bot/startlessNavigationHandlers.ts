@@ -11,7 +11,12 @@ import {startProfileViewer} from "./profileViewerHandlers.js";
 import {startApplicationEditor} from "./applicationHandlers.js";
 import {isNoticeApplicationLink,openNoticeApplication} from "./noticeInteractions.js";
 
-export function registerStartlessNavigationHandlers(bot:Telegraf):void{
+import {isGeneralGuideSearchEntry,activateMenuOrigin} from "../services/menuOriginRepository.js";
+import {startSearchEditor} from "./searchHandlers.js";
+
+export function registerStartlessNavigationHandlers(bot:Telegraf,deps={
+ isGeneralGuideSearchEntry,activateMenuOrigin,startSearchEditor,
+}):void{
  bot.action(/^gdm:(.+)$/,async ctx=>{
   if(!ctx.from||!ctx.chat||!Object.values(BOARD_GROUP_CHAT_IDS).includes(ctx.chat.id)){
    await ctx.answerCbQuery("このボタンは対象の掲示板から利用してください。",{show_alert:true});
@@ -23,6 +28,13 @@ export function registerStartlessNavigationHandlers(bot:Telegraf):void{
   try{
    // A public posting menu click must open the bot, not push a second DM.
    // The existing private start handler owns origin/membership validation.
+   const message=ctx.callbackQuery&&"message" in ctx.callbackQuery?ctx.callbackQuery.message:undefined;
+   if(message&&await deps.isGeneralGuideSearchEntry(ctx.chat.id,message.message_id,payload)){
+    if(payload.startsWith("m_"))await deps.activateMenuOrigin(userId,payload);
+    await deps.startSearchEditor(ctx.telegram,userId,undefined,true);
+    await ctx.answerCbQuery();
+    return;
+   }
    if(isPostingMenuJumpPayload(payload)){
     await ctx.answerCbQuery(undefined,{url:postingMenuJumpUrl(payload),cache_time:0});
     return;
