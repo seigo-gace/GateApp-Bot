@@ -2,8 +2,35 @@
 
 適用：3掲示板でBotを使用するすべてのメニュー選択・テキスト/画像/動画入力・作成・編集・検索・投稿の画面操作。これは既決の共通仕様であり、新たに提案する機能ではない。未決定の各子セクションの内容は勝手に確定しない。
 
+## 2026-11-30 JST｜Master承認：Telegram Bot 共通UI・操作実装仕様 v1.0
+
+適用：TGtumblerのTelegram関連Bot共通（GateApp-Bot／CreateVdobotほか、利用者向け操作を持つ既存Bot）。本節は旧記述のうち操作方式だけを更新する。既定機能・ラベル・行配置・業務処理・公開権限は保持し、個別仕様の例外を消さない。
+
+| 操作目的 | 正式方式 |
+| --- | --- |
+| 個別項目の編集・変更・未登録入力・追加・個別削除、内容編集 | 本文内インラインリンク MessageEntity.text_link（HTML aも可） |
+| 選択・前へ・次へ・戻る・キャンセル・上下左右の画面移動・ページ送り | InlineKeyboardButton（callback_data） |
+| 決定・確定・登録・投稿・保存・下書き保存・編集済み内容の変更確定 | InlineKeyboardButton（callback_data） |
+| 購入 | 下部インラインボタンからTelegram公式Stars決済へ直接接続（公式URL/pay方式を用途に応じ使用） |
+| 外部URL・連絡・トピック移動・登録リンク・コピー | 既存確定の公式リンク／URLボタン／コピー方式を保持 |
+
+**明示例外：🔗ボタン作成**の本文内に配置する上下左右の矢印（⬆️⬇️⬅️➡️等）はインラインリンクとする。これは画面移動ではなくリンクボタン配置の編集操作。既存の方向・ラベル・配置・意味を保持し、未実装の方向操作を本規定だけで新設しない。下部の戻る・登録・確定・キャンセルは通常のインラインボタン。公開投稿に利用者が作った実URLボタンも従来通り下部。ほかの既決例外は個別正本で明示し、無断拡張しない。
+
+**コマンドレス：** 通常ユーザー操作でコマンド入力・誘導・コマンドメニュー・ReplyKeyboardからのコマンド送信を禁止。初回Telegram標準Startのみ許容。公式deep link内部の /start payload受信と、公式上必要な /start・/help・/settings（該当時）・Stars販売の /paysupport の受信対応は技術上の例外として保持し、通常操作への手入力誘導に使わない。Telegramクライアント自身のStart等の表示を完全制御できるとはしない。リンクは既存の本人・対象・revision・起点検証を経て直接編集へ進む。
+
+**互換性と共通処理：** iOS/iPadOS、Android（配布版を区別）、Telegram X、Windows/macOS/Linux Desktop、macOS専用アプリ、Web A/Kを対象。通常Bot UpdateではOSを判別できないため共通標準APIを優先。MiniAppのみplatform/version/isVersionAtLeast等で機能判定。text_linkのoffset/lengthはUTF-16、callback_dataはUTF-8 1–64 bytes、answerCallbackQueryで速やかにACK。本人・対象・状態・revision・重複/連打を検証、古いボタンは副作用なく最新画面への復帰、画面更新失敗時は状態と表示の整合を復旧する。公式HTTPSリンク優先、必要時のみ代替操作。通常時の余計な選択・再確認・重複ボタン・中間画面は禁止。RichTextButtonは調査資料として保持し、互換性未確認の標準採用を行わない。旧Rich優先・編集も下部callback・手動コマンド再開の記述は本節と衝突する範囲で失効。既存確定の保護・認可・必要な決済確認は維持。
+
+**実装マッピング（確認済みSource入口、全画面一致とは別）：**
+- GateApp-Bot `artifacts/bot/src/services/inlineSelection.ts` の nextSelection/selectionRows/selectionLabel：選択・callback長の既存共通部品を再利用。
+- 同 `services/dmWizardScreen.ts` の showWizardScreen/wizardEditOutcome：画面更新・失敗復旧。 `bot/postingHandlers.ts` の registerPostingHandlers/startLinkEditor/linkPreviewKeyboard/announcementPanel：投稿・リンク・告知・ROOMの操作分類を照合。旧手動 /room 再開誘導は不一致候補。
+- 同 `services/recruitmentRichPreview.ts` の buildRecruitmentRichPreview：旧RichTextButton編集が存在、本文text_link標準への移行対象。 `gaybbsBot.ts` のstart受付：既存deep linkを再利用し本人・状態・起点を維持。リンク配置編集の現行Sourceは個別Current/PR #62で照合（旧共通契約branchでは linkRichPreview.ts 未取得）。
+- CreateVdobot `src/telegram/creatorBot.mjs` の createCreatorBotUpdateHandler：既存deep link・callback振分。 `src/telegram/creatorScreenTransport.mjs`：同一画面更新。 `src/telegram/stickerSales.mjs`：購入、ページ送り、戻る、登録、callback revisionの照合（既存PR #1／Current #4）。動画・ステッカー・その他の各画面は個別Sourceを照合し、共通処理を再利用。
+- 各画面の対象Bot/機能/画面/操作/現行方式/採用方式/Repo・ファイル・関数/共通処理/一致・不一致・未実装/CI・Runtime・OS実機結果を対応付ける。既に一致する箇所は変更しない。実装・CI・本番・各クライアントで実押下から目的完了までを別々に検証。未確認は未確認。新規共通サービスを乱立させない。
+
+技術出典：[Bot API](https://core.telegram.org/bots/api)、[Bot Features / Deep Linking](https://core.telegram.org/bots/features#deep-linking)、[Mini Apps](https://core.telegram.org/bots/webapps)、[Stars](https://core.telegram.org/bots/payments-stars)。Notionの技術調査・UI設計変更履歴・文書マッピングへ対応付ける。本更新は仕様記録であり、機能コード変更・全OS実機合格を意味しない。
+
 ## 1. ボタン・遷移
-- Bot DM内の選択・前へ/次へ・戻る・編集・保存・取消・公開確認はTelegram InlineKeyboard callback_query。ボタンラベル/内部キーを利用者のテキスト発言としてチャットへ投稿しない。本文内に見せかけのボタンを描かず、実際の操作は本文直下のボタン。
+- 操作方式は直前の2026-11-30 Master承認共通仕様 v1.0に従う。本文内リンクによる編集と、下部インラインボタンによる進行・確定を区別し、ボタンラベルを利用者の通常発言として投稿しない。
 - セクション遷移は基本的に同じBotメッセージIDを編集し、前画面をチャット内に積み重ねない。画面本文とInlineKeyboardを一緒に更新。入力欄に自由入力が必要な場合以外、無意味なBot replyを増やさない。
 - 通常のテキスト/写真/動画等を本人DMに送信させた場合、処理の成功/失敗にかかわらず送信メッセージ削除を試行し、入力エラーは同一画面で再入力案内する。API拒否時には削除済みと報告せず手動削除案内。データベース下書きへの必要な保存とは区別。
 - 古いボタン操作は利用者・所属チャット・revision・現在stepなどで拒否。二重送信や他人操作を許さない。入力失敗時には正常に選択済みの値を消さず、部分編集と戻り先を保護。
