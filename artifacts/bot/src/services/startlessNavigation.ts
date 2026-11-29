@@ -33,6 +33,9 @@ export function publicNavigationButton<T extends {text:string;url?:string;callba
  if(payload){
   if(button.copy_text||button.callback_data)
    throw Error("STARTLESS_BUTTON_TRANSPORT_CONFLICT");
+  // A forum posting doorway must navigate to the DM, not merely send a DM.
+  // Telegram may show its native Start control; preserve the opaque origin.
+  if(/^p_[A-Za-z0-9_-]{32}$/.test(payload))return button;
   return {...button,url:undefined,callback_data:STARTLESS_PREFIX+payload};
  }
  const start=gaybbsStartLink(button.url);
