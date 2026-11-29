@@ -49,6 +49,17 @@ export function publicNavigationButton<T extends {text:string;url?:string;callba
   return {...button,url:"https://t.me/CreateVdobot"};
  return button;
 }
+/** All public posting-menu routes, including already published callback buttons.
+ * Do not redirect profile viewer, Room join or application callbacks here.
+ * A redirect conveys an opaque payload; the private start route authorizes it.
+ */
+export function isPostingMenuJumpPayload(payload:string):boolean{
+ return /^(?:p_[A-Za-z0-9_-]{32}|[mr]_[A-Za-z0-9_-]{16,48}|search|help|bugreport|talk|invite|link)$/.test(payload);
+}
+export function postingMenuJumpUrl(payload:string):string{
+ if(!isPostingMenuJumpPayload(payload))throw Error("POSTING_MENU_JUMP_INVALID");
+ return "https://t.me/"+STARTLESS_BOT+"?start="+payload;
+}
 export function callbackStartlessPayload(data:string):string|null{
  if(!data.startsWith(STARTLESS_PREFIX))return null;
  const payload=data.slice(STARTLESS_PREFIX.length);
