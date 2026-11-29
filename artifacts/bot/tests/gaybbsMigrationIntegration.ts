@@ -23,6 +23,11 @@ import {currentDmTextOwner} from "../src/services/dmInputOwner.js";
 import {claimDelivery,markDeliveryUnknown} from "../src/services/postingDelivery.js";
 import {makeNoticeApplicationLink,makeApplicationLink} from "../src/services/applicationLinks.js";
 import {isNoticeApplicationLink} from "../src/bot/noticeInteractions.js";
+import {registerStartlessNavigationHandlers} from "../src/bot/startlessNavigationHandlers.js";
+import {isGeneralGuideSearchEntry} from "../src/services/menuOriginRepository.js";
+import {tokenHash} from "../src/services/menuOrigin.js";
+import {startSearchEditor} from "../src/bot/searchHandlers.js";
+import {getSearchSession} from "../src/services/searchRepository.js";
 if(!process.env.DATABASE_URL?.endsWith("/gaybbs_test"))
  throw new Error("INTEGRATION_MUST_USE_GAYBBS_TEST_DB");
 
@@ -786,5 +791,66 @@ try{
  assert.equal((await backfillRecruitmentCards(legacyTelegram,false)).updatedReceipts,0);
  assert.equal(migrated,1);
  console.log("GAYBBS_DB_RECRUITMENT_BACKFILL_SAME_MESSAGE_ID_AND_VIEW=PASS");
+ // Actual L0 search callback + isolated database + shared search wizard.
+ const guideActions:Array<{pattern:RegExp;handler:Function}>=[];
+ registerStartlessNavigationHandlers({action(pattern:RegExp,handler:Function){guideActions.push({pattern,handler});}} as any);
+ const guideAction=guideActions.find(x=>x.pattern.test("gdm:search"))!;
+ const guideUser=991888;
+ let mid=80000;
+ const guideSent:Array<{text:string;rows:any[][]}>=[];
+ const guideTelegram={
+  async sendMessage(chatId:number,text:string,extra:any){
+   assert.equal(chatId,guideUser);guideSent.push({text,rows:extra.reply_markup.inline_keyboard});
+   return {message_id:++mid};
+  },
+  async editMessageText(){throw Error("GUIDE_MUST_DELIVER_NEW_DM");},
+  async editMessageReplyMarkup(){throw Error("GUIDE_MUST_NOT_EDIT_PUBLIC");},
+  async deleteMessage(){throw Error("GUIDE_MUST_NOT_DELETE");}
+ } as unknown as Telegram;
+ const press=async(chatId:number,messageId:number,payload:string)=>{
+  const data="gdm:"+payload;const replies:any[][]=[];
+  await guideAction.handler({from:{id:guideUser},chat:{id:chatId,type:"supergroup"},
+   match:guideAction.pattern.exec(data),callbackQuery:{data,message:{message_id:messageId}},
+   telegram:guideTelegram,answerCbQuery:async(...args:any[])=>{replies.push(args);}});
+  return replies;
+ };
+ const groups=[[-1003847210571,"national"],[-1002373696859,"video"],[-1003770334893,"category"]] as const;
+ let baseRows:string[][]|undefined;
+ for(const [i,[chatId,boardKey]] of groups.entries()){
+  const panel=(await pool.query(`INSERT INTO board_menu_panels(chat_id,message_thread_id,panel_type,message_id,state,pinned,verified_by,verified_at)
+    VALUES($1,8801,'general_guide',8811,'published',TRUE,123,NOW()) RETURNING panel_id`,[chatId])).rows[0].panel_id;
+  const posting=(await pool.query(`INSERT INTO board_menu_panels(chat_id,message_thread_id,panel_type,message_id,state,pinned,verified_by,verified_at)
+    VALUES($1,8802,'posting',8812,'published',TRUE,123,NOW()) RETURNING panel_id`,[chatId])).rows[0].panel_id;
+  await pool.query(`INSERT INTO topic_board_posts(board_key,chat_id,message_thread_id,message_id,state,verified_by)
+    VALUES($1,$2,8801,8813,'published',123)`,[boardKey,chatId]);
+  const searchToken="m_"+String(i+1).repeat(32),helpToken="m_"+String(i+4).repeat(32),postToken="m_"+String(i+7).repeat(32);
+  for(const [token,id,feature] of [[searchToken,panel,"search"],[helpToken,panel,"help"],[postToken,posting,"search"]]){
+   await pool.query("INSERT INTO board_menu_entry_tokens(token_hash,panel_id,feature,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL '1 day')",[tokenHash(String(token).slice(2)),id,feature]);
+  }
+  assert.equal(await isGeneralGuideSearchEntry(chatId,8811,searchToken),true);
+  assert.equal(await isGeneralGuideSearchEntry(chatId,8813,searchToken),true);
+  assert.equal(await isGeneralGuideSearchEntry(chatId,8812,searchToken),false);
+  assert.equal(await isGeneralGuideSearchEntry(chatId,8811,helpToken),false);
+  assert.equal(await isGeneralGuideSearchEntry(chatId,8811,postToken),false);
+  assert.equal(await isGeneralGuideSearchEntry(chatId,8813,"search"),true);
+  const before=guideSent.length;
+  for(const [message,payload] of [[8811,searchToken],[8813,searchToken],[8813,"search"]] as const){
+   assert.deepEqual(await press(chatId,message,payload),[[]]);
+   const sent=guideSent.at(-1)!;
+   assert.match(sent.text,/^🔍 検索\/フィルター/);
+   const labels=sent.rows.map(row=>row.map(x=>x.text));
+   baseRows??=labels;assert.deepEqual(labels,baseRows);
+   assert.equal((await getSearchSession(guideUser))?.screenMessageId,mid);
+  }
+  assert.equal(guideSent.length,before+3);
+  for(const [message,payload] of [[8812,postToken],[8811,helpToken],[8812,"search"]] as const){
+   assert.deepEqual(await press(chatId,message,payload),[[undefined,{url:"https://t.me/GayBBS_bot?start="+payload,cache_time:0}]]);
+  }
+  assert.equal(guideSent.length,before+3);
+ }
+ // Compare actual shared DM entry with the guide's rendered editor.
+ await startSearchEditor(guideTelegram,guideUser,undefined,true);
+ assert.deepEqual(guideSent.at(-1)!.rows.map(row=>row.map(x=>x.text)),baseRows);
+ console.log("GAYBBS_DB_GENERAL_GUIDE_SEARCH_SAME_EDITOR_NO_PUBLIC_MUTATION=PASS");
  console.log("GAYBBS_DB_MIGRATION_AND_APPLICATION_CONCURRENCY=PASS");
 }finally{await closePool();}
