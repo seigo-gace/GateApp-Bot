@@ -11,13 +11,18 @@ test("help exit never links to a Bot Start prompt",()=>{
  assert.equal(b.url,undefined);
 });
 
-test("all known public GayBBS routine DM entry payloads use callbacks",()=>{
+test("routine DM entry payloads retain callbacks except direct topic posting doorway",()=>{
  for(const p of ["search","help","bugreport","talk","invite","link",
    "p_"+"A".repeat(32),"m_"+"B".repeat(32),"r_"+"C".repeat(32),
    "j_"+"D".repeat(32),"a_"+"E".repeat(32),
    "pv_"+"F".repeat(32),"pm_"+"G".repeat(32),"pt_"+"H".repeat(32)]){
   const b=publicNavigationButton({text:"入口",url:"https://t.me/GayBBS_bot?start="+p});
-  assert.equal(b.url,undefined,p);
-  assert.equal(b.callback_data,"gdm:"+p,p);
+  if(p.startsWith("p_")){
+   assert.equal(b.url,"https://t.me/GayBBS_bot?start="+p,p);
+   assert.equal(b.callback_data,undefined,p);
+  }else{
+   assert.equal(b.url,undefined,p);
+   assert.equal(b.callback_data,"gdm:"+p,p);
+  }
  }
 });
