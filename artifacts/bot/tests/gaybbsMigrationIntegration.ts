@@ -24,7 +24,7 @@ import {claimDelivery,markDeliveryUnknown} from "../src/services/postingDelivery
 import {makeNoticeApplicationLink,makeApplicationLink} from "../src/services/applicationLinks.js";
 import {isNoticeApplicationLink} from "../src/bot/noticeInteractions.js";
 import {registerStartlessNavigationHandlers} from "../src/bot/startlessNavigationHandlers.js";
-import {isGeneralGuideSearchEntry} from "../src/services/menuOriginRepository.js";
+import {activateMenuOrigin} from "../src/services/menuOriginRepository.js";
 import {tokenHash} from "../src/services/menuOrigin.js";
 import {startSearchEditor} from "../src/bot/searchHandlers.js";
 import {getSearchSession} from "../src/services/searchRepository.js";
@@ -827,15 +827,18 @@ try{
   for(const [token,id,feature] of [[searchToken,panel,"search"],[helpToken,panel,"help"],[postToken,posting,"search"]]){
    await pool.query("INSERT INTO board_menu_entry_tokens(token_hash,panel_id,feature,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL '1 day')",[tokenHash(String(token).slice(2)),id,feature]);
   }
-  assert.equal(await isGeneralGuideSearchEntry(chatId,8811,searchToken),true);
-  assert.equal(await isGeneralGuideSearchEntry(chatId,8813,searchToken),true);
-  assert.equal(await isGeneralGuideSearchEntry(chatId,8812,searchToken),false);
-  assert.equal(await isGeneralGuideSearchEntry(chatId,8811,helpToken),false);
-  assert.equal(await isGeneralGuideSearchEntry(chatId,8811,postToken),false);
-  assert.equal(await isGeneralGuideSearchEntry(chatId,8813,"search"),true);
   const before=guideSent.length;
-  for(const [message,payload] of [[8811,searchToken],[8813,searchToken],[8813,"search"]] as const){
-   assert.deepEqual(await press(chatId,message,payload),[[]]);
+  for(const [message,payload] of [[8811,searchToken],[8813,searchToken],[8813,"search"],[8812,postToken],[8811,helpToken],[8812,"search"]] as const){
+   assert.deepEqual(await press(chatId,message,payload),[[undefined,{url:"https://t.me/GayBBS_bot?start="+payload,cache_time:0}]]);
+  }
+  assert.equal(guideSent.length,before,"public callback must jump, never push a DM");
+  // Simulate the subsequent private deep-link entry using the real token authority and search editor.
+  for(const payload of [searchToken,postToken,"search"]){
+   if(payload.startsWith("m_")){
+    const origin=await activateMenuOrigin(guideUser,payload);
+    assert.equal(origin.feature,"search");assert.equal(origin.chatId,chatId);
+   }
+   await startSearchEditor(guideTelegram,guideUser,undefined,true);
    const sent=guideSent.at(-1)!;
    assert.match(sent.text,/^🔍 検索\/フィルター/);
    const labels=sent.rows.map(row=>row.map(x=>x.text));
@@ -843,14 +846,10 @@ try{
    assert.equal((await getSearchSession(guideUser))?.screenMessageId,mid);
   }
   assert.equal(guideSent.length,before+3);
-  for(const [message,payload] of [[8812,postToken],[8811,helpToken],[8812,"search"]] as const){
-   assert.deepEqual(await press(chatId,message,payload),[[undefined,{url:"https://t.me/GayBBS_bot?start="+payload,cache_time:0}]]);
-  }
-  assert.equal(guideSent.length,before+3);
  }
  // Compare actual shared DM entry with the guide's rendered editor.
  await startSearchEditor(guideTelegram,guideUser,undefined,true);
  assert.deepEqual(guideSent.at(-1)!.rows.map(row=>row.map(x=>x.text)),baseRows);
- console.log("GAYBBS_DB_GENERAL_GUIDE_SEARCH_SAME_EDITOR_NO_PUBLIC_MUTATION=PASS");
+ console.log("GAYBBS_DB_GENERAL_GUIDE_SEARCH_JUMP_AND_PRIVATE_EDITOR=PASS");
  console.log("GAYBBS_DB_MIGRATION_AND_APPLICATION_CONCURRENCY=PASS");
 }finally{await closePool();}

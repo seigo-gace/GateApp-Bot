@@ -121,7 +121,7 @@ async function main():Promise<void>{
    return;
   }
   if(ctx.startPayload==="search"){
-   await startSearchEditor(ctx.telegram,ctx.from.id);
+   await startSearchEditor(ctx.telegram,ctx.from.id,undefined,true);
    return;
   }
   if(ctx.startPayload==="help"){
@@ -162,7 +162,7 @@ async function main():Promise<void>{
     }else if(origin.feature==="link"){
      await startLinkEditor(ctx.telegram,ctx.from.id);
     }else if(origin.feature==="search"){
-     await startSearchEditor(ctx.telegram,ctx.from.id);
+     await startSearchEditor(ctx.telegram,ctx.from.id,undefined,true);
     }else if(origin.feature==="help"){
      await startOperationHelp(ctx.telegram,ctx.from.id);
     }else{

@@ -36,28 +36,6 @@ export async function activateMenuOrigin(
   return origin;
  }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
 }
-/** Identify only the search button on a currently published L0 general guide.
- * A combined national/video/category board can share the guide panel's tokens.
- * Other posting panels and regional search buttons must keep their own routes.
- */
-export async function isGeneralGuideSearchEntry(chatId:number,messageId:number,payload:string):Promise<boolean>{
- if(!Number.isSafeInteger(chatId)||chatId>=0||!Number.isSafeInteger(messageId)||messageId<=0)return false;
- const token=payload==="search"?null:/^m_[A-Za-z0-9_-]{32}$/.test(payload)?
-  tokenHash(decodeMenuStartPayload(payload)):undefined;
- if(token===undefined)return false;
- const q=await pool.query(
-  `SELECT 1 FROM board_menu_panels p
-    WHERE p.chat_id=$1 AND p.panel_type='general_guide' AND p.state='published'
-      AND (p.message_id=$2 OR EXISTS(
-        SELECT 1 FROM topic_board_posts b WHERE b.chat_id=p.chat_id
-          AND b.message_id=$2 AND b.state='published'
-          AND b.board_key IN ('national','video','category')))
-      AND ($3::text IS NULL OR EXISTS(
-        SELECT 1 FROM board_menu_entry_tokens t WHERE t.panel_id=p.panel_id
-          AND t.token_hash=$3 AND t.feature='search' AND t.enabled=TRUE AND t.expires_at>NOW()))`,
-  [chatId,messageId,token]);
- return q.rows.length===1;
-}
 export async function currentMenuOrigin(userId:number):Promise<MenuOrigin|null>{
  const r=await pool.query(
   `SELECT p.panel_id,p.chat_id,p.message_thread_id,s.feature
