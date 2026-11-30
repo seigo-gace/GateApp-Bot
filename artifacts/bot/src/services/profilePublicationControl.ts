@@ -46,7 +46,7 @@ export async function hidePublishedProfile(
    // The exact acknowledged public message is gone; retire only its matching receipt.
    await c.query(`UPDATE posting_deliveries d SET status='deleted',updated_at=NOW()
     FROM posting_topics t WHERE t.topic_id=d.posting_topic_id AND d.source_type='profile'
-     AND d.source_id=$1::text AND d.owner_user_id=$1 AND t.chat_id=$2 AND t.message_thread_id=$3
+     AND d.source_id=($1::bigint)::text AND d.owner_user_id=$1::bigint AND t.chat_id=$2 AND t.message_thread_id=$3
      AND d.telegram_message_id=$4 AND d.status='sent'`,[ownerId,chatId,threadId,found.messageId]);
   }
   const done=await c.query(
