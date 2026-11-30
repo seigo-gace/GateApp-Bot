@@ -340,6 +340,9 @@ export async function runMigrations(): Promise<void> {
       ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS rendered_text TEXT;
       ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS telegram_message_ids JSONB;
       ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS telegram_deleted_message_ids JSONB;
+      ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS owner_delete_kind TEXT;
+      ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS owner_delete_revision INTEGER;
+      ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS owner_delete_expected_count INTEGER;
 
       CREATE TABLE IF NOT EXISTS public_post_drafts (
         owner_user_id BIGINT NOT NULL,

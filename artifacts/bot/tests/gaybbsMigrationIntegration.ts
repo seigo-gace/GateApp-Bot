@@ -484,10 +484,17 @@ try{
   ["SELECT 1 FROM room_source_events WHERE room_id=$1",[roomId]],
   ["SELECT 1 FROM room_status_message_edits WHERE edit_id=$1",[endEdit!.editId]],
   ["SELECT 1 FROM announcement_posts WHERE announcement_id=$1",[linkedId]],
-  ["SELECT 1 FROM posting_deliveries WHERE operation_key=$1",["db-room-delivery"]],
+
  ] as const){
   assert.equal((await pool.query(query,[...params])).rows.length,0,query);
  }
+ const retained=await pool.query("SELECT owner_user_id,telegram_message_id,status,owner_delete_kind,rendered_text,inline_buttons FROM posting_deliveries WHERE operation_key=$1",["db-room-delivery"]);
+ assert.equal(retained.rows.length,1);
+ assert.equal(Number(retained.rows[0].telegram_message_id),87654);
+ assert.equal(retained.rows[0].status,"archived");
+ assert.equal(retained.rows[0].owner_delete_kind,"room");
+ assert.equal(retained.rows[0].rendered_text,null);
+ assert.equal(retained.rows[0].inline_buttons,null);
  assert.equal(edits.length,1,"Telegram terminal edit must remain, no deletion calls");
  console.log("GAYBBS_DB_ROOM_LIVE_END_BADGES_POST_KEPT_DB_PURGED=PASS");
  // Regression: a recruitment may be full before ROOM starts. Its public
