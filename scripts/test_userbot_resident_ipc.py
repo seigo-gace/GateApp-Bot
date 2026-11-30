@@ -36,6 +36,23 @@ class MockClient:
         self.sent.append(message)
 
 
+class NativeCopyReceiptTests(unittest.TestCase):
+    def test_copy_payload_without_rich_text_projection(self):
+        from userbot_link_photo_caption_smoke import registered_copy_code
+        code = "Abcdef123456ABCDEFxyz_--"
+        def receipt(*buttons):
+            return SimpleNamespace(raw_text="", reply_markup=SimpleNamespace(
+                rows=[SimpleNamespace(buttons=list(buttons))]))
+        valid = SimpleNamespace(text="📋 登録コードをコピー", copy_text="@GayBBS_bot "+code)
+        self.assertEqual(registered_copy_code(receipt(valid)), code)
+        self.assertIsNone(registered_copy_code(receipt(SimpleNamespace(text=valid.text))))
+        self.assertIsNone(registered_copy_code(receipt(valid, valid)))
+        self.assertIsNone(registered_copy_code(receipt(SimpleNamespace(
+            text=valid.text, copy_text="@Other_bot "+code))))
+        self.assertIsNone(registered_copy_code(SimpleNamespace(
+            raw_text="@GayBBS_bot "+code, reply_markup=None)))
+
+
 class ResidentSafetyTests(unittest.TestCase):
     def test_health_only_reads_authorization(self):
         c = MockClient()
