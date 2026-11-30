@@ -3,6 +3,7 @@ import https from "node:https";
 import { BOT_TOKEN } from "./config/env.js";
 import {installPollingTransport} from "./services/telegramPollingTransport.js";
 import {ActorQueue,boundTelegramCalls} from "./services/runtimeReliability.js";
+import {openGayBbsMessageMutation,installGayBbsMessageMutation} from "./services/telegramMessageMutation.js";
 import { Markup, Telegraf } from "telegraf";
 import { registerProfileHandlers } from "./bot/profileHandlers.js";
 import {registerStartlessNavigationHandlers} from "./bot/startlessNavigationHandlers.js";
@@ -56,12 +57,16 @@ async function main():Promise<void>{
  if(me.username?.toLowerCase()!=="gaybbs_bot"||me.id===8086265383)
   throw new Error("GAYBBS_BOT_IDENTITY_MISMATCH");
  bot.botInfo=me;
+ const mutation=await openGayBbsMessageMutation(BOT_TOKEN);
+ if(mutation)installGayBbsMessageMutation(bot.telegram,mutation.mutate);
  configureGaybbsDatabaseWaits();
  await runMigrations();
  const queue=new ActorQueue();
  const settling=new Map<number,Promise<void>>();
  bot.use(async(ctx,next)=>{
   boundTelegramCalls(ctx.telegram);
+  if(mutation)installGayBbsMessageMutation(ctx.telegram,mutation.mutate,
+   ctx.message&&ctx.chat?.type==="private"?{chatId:ctx.chat.id,messageId:ctx.message.message_id}:undefined);
   let complete!:()=>void;
   const settled=new Promise<void>(resolve=>{complete=resolve;});
   settling.set(ctx.update.update_id,settled);
@@ -368,6 +373,7 @@ async function main():Promise<void>{
   await Promise.allSettled([stopReports?.(),stopWorkers?.(),maintenance]);
   if(tumblrBridge)await new Promise<void>(resolve=>tumblrBridge!.close(()=>resolve()));
   await closePool();
+  await mutation?.close();
  }
  if(recovery)process.exitCode=1;
 }
