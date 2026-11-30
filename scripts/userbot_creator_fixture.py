@@ -120,6 +120,21 @@ async def run(client,action):
             m=await click(m,b"menu:listing",lambda x:"キャプション" in (x.raw_text or "") and bool(cb(x,b"edit:cancel")),"video_new")
             if m:await send(m,path,lambda x:bool(cb(x,b"entry:skip")) or editor(x),"video_upload",True,TAG+"-VIDEO",14)
         return out()
+    if phase=="video_observe":
+        ms=await recent()
+        m=next((x for x in ms if x.buttons),None)
+        if m:
+            t=m.raw_text or ""
+            result["video_observe_latest_has_buttons"]=True
+            result["video_observe_latest_upload_screen"]=bool(cb(m,b"edit:cancel")) and "キャプション" in t
+            result["video_observe_latest_description_screen"]=bool(cb(m,b"entry:skip"))
+            result["video_observe_latest_preview"]=editor(m) and TAG in t
+            result["video_observe_latest_warning"]="⚠" in t
+            result["video_observe_latest_processing"]="処理中" in t or "加工中" in t or "確認中" in t
+            result["video_observe_latest_rejected"]="失敗" in t or "できません" in t
+        recent_all=await client.get_messages(bot,limit=40)
+        result["video_observe_input_visible"]=any(x.out and TAG+"-VIDEO" in (x.raw_text or "") for x in recent_all)
+        return out()
     if phase=="video_edit":
         m=await latest(lambda x:bool(cb(x,b"entry:skip")))
         if m:m=await click(m,b"entry:skip",editor,"video_skip")
