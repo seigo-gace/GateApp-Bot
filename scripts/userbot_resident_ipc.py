@@ -21,7 +21,7 @@ SOCKET_PATH = SECRETS / "userbot_verify.sock"
 MAX_REQUEST_BYTES = 2048
 MAX_RESPONSE_BYTES = 8192
 REQUEST_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
-ACTIONS = frozenset({"creator_video_ui_check","creator_sticker_ui_check", "health", "bot_start_menu", "help_button_burst_smoke", "profile_button_smoke", "link_button_smoke", "link_registration_smoke", "link_inline_query_smoke", "link_send_saved_smoke", "link_photo_caption_smoke", "link_video_caption_smoke", "link_rich_flow_smoke", "room_private_smoke", "room_public_readback", "room_public_post_smoke", "profile_topics_readback", "profile_topics_by_id", "bug_report_inbox_provision", "bug_report_delivery_smoke", "topic_entry_audit", "video_sale_readback", "video_sale_payment_form"})
+ACTIONS = frozenset({"creator_fixture_video_upload","creator_fixture_video_edit","creator_fixture_video_review","creator_fixture_pack_upload","creator_fixture_pack_edit","creator_fixture_pack_review","creator_fixture_public_read", "health", "bot_start_menu", "help_button_burst_smoke", "profile_button_smoke", "link_button_smoke", "link_registration_smoke", "link_inline_query_smoke", "link_send_saved_smoke", "link_photo_caption_smoke", "link_video_caption_smoke", "link_rich_flow_smoke", "room_private_smoke", "room_public_readback", "room_public_post_smoke", "profile_topics_readback", "profile_topics_by_id", "bug_report_inbox_provision", "bug_report_delivery_smoke", "topic_entry_audit", "video_sale_readback", "video_sale_payment_form"})
 # Project-approved groups only; never turn this into an arbitrary chat reader.
 ROOM_READ_CHATS = frozenset({-1003847210571, -1002373696859, -1003770334893})
 EXPECTED_MENU = [
@@ -56,8 +56,8 @@ async def process_request(client: Any, request: Any) -> dict[str, Any]:
         raise ValueError("ACTION_NOT_ALLOWLISTED")
     if not await client.is_user_authorized():
         raise RuntimeError("RESIDENT_USERBOT_NOT_AUTHORIZED")
-    if action in ("creator_video_ui_check","creator_sticker_ui_check"):
-        from userbot_creator_ui_check import run
+    if action in ["creator_fixture_video_upload","creator_fixture_video_edit","creator_fixture_video_review","creator_fixture_pack_upload","creator_fixture_pack_edit","creator_fixture_pack_review","creator_fixture_public_read"]:
+        from userbot_creator_fixture import run
         return {"request_id":request_id,"action":action,**await run(client,action)}
     if action == "health":
         return {"request_id": request_id, "action": action, "authorized": True,
