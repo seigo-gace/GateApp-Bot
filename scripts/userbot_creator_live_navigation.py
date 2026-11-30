@@ -36,24 +36,19 @@ async def run(client):
             await asyncio.sleep(.6)
         return None
     result={"status":"PASS","observations":[],"public_post":False,"purchase":False}
-    start=datetime.now(timezone.utc).replace(microsecond=0)
-    old=next((m for m in await recent() if m.buttons),None)
-    sent=await client.send_message(bot,"/start")
-    home=await wait(lambda m:has(m,b"menu:purchase") and has(m,b"menu:video"),start)
-    if not home:
-        result["observations"].append({"step":"start","received_home":False})
-        return result
-    for _ in range(8):
-        if await client.get_messages(bot,ids=sent.id) is None:break
-        await asyncio.sleep(.6)
-    removed=await client.get_messages(bot,ids=sent.id) is None
-    obs={"step":"start","received_home":True,"input_deleted":removed,
-         "layout":layout(home),"message_id":home.id}
-    if old:
-        obs.update({"previous_screen_age_seconds":int((start-old.date).total_seconds()),
-                    "previous_screen_same":old.id==home.id,
-                    "previous_screen_absent":await client.get_messages(bot,ids=old.id) is None})
+    # Read back the previously sent /start, never repeat it.
+    start=datetime.fromisoformat("2026-11-30T06:41:16+00:00")
+    messages=await client.get_messages(bot,limit=30)
+    received=[m for m in messages if not m.out and m.sender_id==bot.id and fresh(m,start)]
+    remaining=[m for m in messages if m.out and (m.raw_text or "").strip()=="/start" and m.date>=start]
+    home=next((m for m in received if has(m,b"menu:purchase") and has(m,b"menu:video")),None)
+    obs={"step":"start_readback","received_home":home is not None,
+         "new_bot_replies":len(received),"start_still_visible":bool(remaining),
+         "reply_layouts":[layout(m) for m in received[:5]],
+         "reply_has_buttons":any(bool(m.buttons) for m in received)}
     result["observations"].append(obs)
+    if home is None:return result
+    obs.update({"layout":layout(home),"message_id":home.id})
     async def move(msg,key,expected,step):
         btn=callback(msg,key)
         if btn is None:
