@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import re
 from datetime import datetime, timezone, timedelta
+from userbot_link_photo_caption_smoke import registered_copy_code
 
 async def _run(client, trace):
     from telethon import functions
@@ -145,10 +146,9 @@ async def _run(client, trace):
     mark=mk();await preview.click(text="登録")
     receipt=await latest(lambda m:"登録コードをコピー" in labels(m)
                          and "編集" in labels(m) and "新規作成" in labels(m),mark)
-    match=re.search(r"@GayBBS_bot ([A-Za-z0-9_-]{24})",receipt.raw_text or "")
-    if not match:
+    original_code=registered_copy_code(receipt)
+    if not original_code:
         raise RuntimeError("LINK_RICH_RECEIPT_CODE_NOT_VISIBLE")
-    original_code=match.group(1)
     trace["stage"]="registered_edit"
     mark=mk();await receipt.click(text="編集")
     edit_preview=await latest(lambda m:"登録" in labels(m)
@@ -158,7 +158,7 @@ async def _run(client, trace):
     mark=mk();await edit_preview.click(text="登録")
     final=await latest(lambda m:"登録コードをコピー" in labels(m)
                        and "編集" in labels(m),mark)
-    if original_code not in (final.raw_text or ""):
+    if registered_copy_code(final) != original_code:
         raise RuntimeError("LINK_RICH_REGISTERED_CODE_CHANGED")
     return {"status":"PASS","rich_add":True,"rich_delete":True,
             "rich_field_select":True,"rich_text_change":True,
