@@ -307,6 +307,44 @@ async def run(client,action):
         h=await click(m,b"sales:history",lambda a:"履歴" in (a.raw_text or "") and bool(cb(a,b"sales:back")),"video_sales_history")
         if h:await click(h,b"sales:back",lambda a:bool(cb(a,b"sales:history")),"video_sales_history_back")
         return out()
+    if phase=="video_input_order":
+        m=await owned("VIDEO")
+        if not m:return out()
+        x=await enter(m,r"ved_title_r[1-9][0-9]*",lambda a:"タイトル" in (a.raw_text or "") and bool(cb(a,b"edit:back")),"video_order_title")
+        if x:
+            changed=TAG+"-VIDEO-EDIT2"
+            m=await send(x,changed,lambda a:changed in (a.raw_text or "") and bool(cb(a,b"edit:save")),"video_order_title_input")
+            if m:
+                await click(m,b"edit:save",lambda a:listing(a) and changed in (a.raw_text or ""),"video_order_save",12)
+        return out()
+    if phase=="pack_input_order":
+        m=await owned("STK")
+        if not m:return out()
+        x=await enter(m,r"ved_pk_description_r[1-9][0-9]*",lambda a:"説明文を送信" in (a.raw_text or ""),"pack_order_desc")
+        if x:
+            desc="Synthetic fixture: verified input cleanup."
+            m=await send(x,desc,lambda a:pack(a) and desc in (a.raw_text or ""),"pack_order_desc_input")
+            if m:
+                await click(m,b"pk:save",lambda a:stklist(a) and "変更が完了" in (a.raw_text or ""),"pack_order_save",15)
+        return out()
+    if phase=="receipt_readback":
+        specpath=pathlib.Path(__file__).with_name(".creator-receipt-20261130-1619.json")
+        import json,os,stat
+        st=specpath.stat()
+        assert not specpath.is_symlink() and st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o600
+        spec=json.loads(specpath.read_text())
+        assert spec.get("thread")>0 and spec.get("ids") and len(spec["ids"])<=4
+        assert all(type(i) is int and i>0 for i in spec["ids"])
+        group=await client.get_entity(-1002373696859)
+        msgs=await client.get_messages(group,ids=spec["ids"])
+        result["video_receipt_exact_posts_visible"]=len(msgs)==len(spec["ids"]) and all(x is not None for x in msgs)
+        actual=[x for x in msgs if x is not None]
+        result["video_receipt_bot_owner"]=bool(actual) and all(x.sender_id==bot.id for x in actual)
+        result["video_receipt_topic_matches"]=bool(actual) and all(spec["thread"] in (getattr(x.reply_to,"reply_to_top_id",None),getattr(x.reply_to,"reply_to_msg_id",None)) for x in actual)
+        result["video_receipt_invoice_link_present"]=any(re.fullmatch(r"https://t\.me/\$[A-Za-z0-9_-]+",str(getattr(b,"url","") or "")) or re.fullmatch(r"https://t\.me/CreateVdobot\?start=vid_[A-Za-z0-9_-]+",str(getattr(b,"url","") or ""),re.I) for x in actual for row in x.buttons or [] for b in row)
+        result["video_receipt_title_matches_db"]=any(spec["title"] in (x.raw_text or "") for x in actual)
+        result["video_receipt_sample_visible"]=any(bool(x.video or x.photo) for x in actual)
+        return out()
     if phase=="public_read":
         group=await client.get_entity(-1002373696859)
         for kind in ("VIDEO","STK"):
