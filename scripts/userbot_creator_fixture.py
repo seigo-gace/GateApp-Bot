@@ -37,6 +37,10 @@ def png(path):
     raw=b"".join(b"\x00"+bytes([30+(y%150),110,190])*w for y in range(h))
     path.write_bytes(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b""))
 def fixture_video(path):
+    staged=pathlib.Path(__file__).with_name(".creator-fixture-20261130-1619.mp4")
+    if staged.is_file() and not staged.is_symlink() and staged.stat().st_size>0:
+        shutil.copyfile(staged,path)
+        return True
     ff=shutil.which("ffmpeg")
     if not ff:return False
     p=subprocess.run([ff,"-nostdin","-hide_banner","-loglevel","error","-f","lavfi","-i","testsrc2=size=320x240:rate=15","-t","75","-c:v","libx264","-pix_fmt","yuv420p","-movflags","+faststart","-an","-y",str(path)],capture_output=True,timeout=25)
