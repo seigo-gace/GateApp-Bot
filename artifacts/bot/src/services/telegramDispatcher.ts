@@ -30,7 +30,14 @@ function markup(buttons:TransportMessage["buttons"]){
 }
 export function createTelegramDispatcher(telegram:Telegram){
  return {
-  async publish(t:TransportTarget,message:TransportMessage):Promise<number>{
+  async publish(t:TransportTarget,message:TransportMessage,onMessages?:(ids:number[])=>Promise<void>):Promise<number>{
+   const record=async(messages:readonly {message_id:number}[])=>{
+    if(!onMessages)return;
+    const ids=messages.map(m=>m.message_id);
+    if(!ids.length||ids.some(id=>!Number.isSafeInteger(id)||id<=0)||new Set(ids).size!==ids.length)
+     throw Error("MPB_MESSAGE_RECEIPT_INVALID");
+    await onMessages(ids);
+   };
    assertTarget(t);
    const media=message.media??[];
    if(media.length>5)throw Error("ANNOUNCEMENT_MEDIA_LIMIT");
@@ -42,6 +49,7 @@ export function createTelegramDispatcher(telegram:Telegram){
     const sent=one.kind==="photo"?
       await telegram.sendPhoto(t.chatId,one.fileId,opts):
       await telegram.sendVideo(t.chatId,one.fileId,opts);
+    await record([sent]);
     return sent.message_id;
    }
    const sent=await telegram.sendMessage(t.chatId,message.text,{
@@ -49,23 +57,29 @@ export function createTelegramDispatcher(telegram:Telegram){
     ...(message.parseMode?{parse_mode:message.parseMode}:{}),
     ...(markup(message.buttons)||{}),
    });
+   await record([sent]);
    // Native stickers are not valid album members and cannot carry captions.
    // Preserve their file type and sequence; only contiguous photos/videos form albums.
    for(let i=0;i<media.length;){
     const one=media[i]!;
     if(one.kind==="sticker"){
-     await telegram.sendSticker(t.chatId,one.fileId,{message_thread_id:t.threadId});
+     await record([await telegram.sendSticker(t.chatId,one.fileId,{message_thread_id:t.threadId})]);
      i++;continue;
     }
     let end=i+1;
     while(end<media.length&&media[end]!.kind!=="sticker")end++;
     const batch=media.slice(i,end);
     if(batch.length===1){
-     if(one.kind==="photo")await telegram.sendPhoto(t.chatId,one.fileId,{message_thread_id:t.threadId});
-     else await telegram.sendVideo(t.chatId,one.fileId,{message_thread_id:t.threadId});
-    }else await telegram.sendMediaGroup(t.chatId,
-     batch.map(x=>({type:x.kind,media:x.fileId})) as Parameters<typeof telegram.sendMediaGroup>[1],
-     {message_thread_id:t.threadId});
+     const item=one.kind==="photo"?await telegram.sendPhoto(t.chatId,one.fileId,{message_thread_id:t.threadId}):
+      await telegram.sendVideo(t.chatId,one.fileId,{message_thread_id:t.threadId});
+     await record([item]);
+    }else{
+     const items=await telegram.sendMediaGroup(t.chatId,
+      batch.map(x=>({type:x.kind,media:x.fileId})) as Parameters<typeof telegram.sendMediaGroup>[1],
+      {message_thread_id:t.threadId});
+     if(onMessages&&items.length!==batch.length)throw Error("MPB_ALBUM_RECEIPT_INCOMPLETE");
+     await record(items);
+    }
     i=end;
    }
    return sent.message_id;
