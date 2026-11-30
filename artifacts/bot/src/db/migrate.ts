@@ -110,6 +110,7 @@ export async function runMigrations(): Promise<void> {
       );
       ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS public_snapshot JSONB;
       ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS pending_revision INTEGER;
+      ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS removed_by_delete BOOLEAN NOT NULL DEFAULT FALSE;
       CREATE INDEX IF NOT EXISTS profile_pub_status_idx
         ON profile_publications(status);
       CREATE TABLE IF NOT EXISTS profile_view_links (

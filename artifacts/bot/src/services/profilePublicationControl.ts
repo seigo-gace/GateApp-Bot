@@ -42,11 +42,18 @@ export async function hidePublishedProfile(
  const c=await pool.connect();
  try{
   await c.query("BEGIN");
+  if(mode==="delete"){
+   // The exact acknowledged public message is gone; retire only its matching receipt.
+   await c.query(`UPDATE posting_deliveries d SET status='deleted',updated_at=NOW()
+    FROM posting_topics t WHERE t.topic_id=d.posting_topic_id AND d.source_type='profile'
+     AND d.source_id=$1::text AND d.owner_user_id=$1 AND t.chat_id=$2 AND t.message_thread_id=$3
+     AND d.telegram_message_id=$4 AND d.status='sent'`,[ownerId,chatId,threadId,found.messageId]);
+  }
   const done=await c.query(
-   `UPDATE profile_publications SET status='hidden',last_error=NULL,
+   `UPDATE profile_publications SET status='hidden',last_error=NULL,removed_by_delete=$5,
       updated_at=NOW() WHERE owner_user_id=$1 AND chat_id=$2 AND thread_id=$3
       AND status='delete_error' AND message_id=$4 RETURNING message_id`,
-   [ownerId,chatId,threadId,found.messageId]);
+   [ownerId,chatId,threadId,found.messageId,mode==="delete"]);
   if(done.rows.length!==1)throw Error("PROFILE_PUBLICATION_REMOVAL_STALE");
   await c.query(
    `UPDATE profiles SET status='private',updated_at=NOW()

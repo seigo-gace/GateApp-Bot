@@ -239,14 +239,14 @@ export async function savePrivateDraft(id: number, revision: number,
  * publishing again is NOT a recovery action.
  */
 export type ProfilePublicationRow={
- chatId:number;threadId:number;messageId:number;status:string;syncedRevision:number;
+ chatId:number;threadId:number;messageId:number;status:string;syncedRevision:number;removedByDelete?:boolean;
 };
 export async function listProfilePublications(id:number):Promise<ProfilePublicationRow[]>{
  const r=await pool.query(
-  "SELECT chat_id,thread_id,message_id,status,synced_revision FROM profile_publications WHERE owner_user_id=$1 ORDER BY chat_id,thread_id",
+  "SELECT chat_id,thread_id,message_id,status,synced_revision,removed_by_delete FROM profile_publications WHERE owner_user_id=$1 ORDER BY chat_id,thread_id",
   [ownerId(id)]);
  return r.rows.map(x=>({chatId:Number(x.chat_id),threadId:Number(x.thread_id),
-  messageId:Number(x.message_id),status:String(x.status),syncedRevision:Number(x.synced_revision)}));
+  messageId:Number(x.message_id),status:String(x.status),syncedRevision:Number(x.synced_revision),removedByDelete:x.removed_by_delete===true}));
 }
 export async function recordProfilePublication(
  id:number,revision:number,chatId:number,threadId:number,messageId:number,
@@ -275,7 +275,7 @@ export async function recordProfilePublication(
     ON CONFLICT(owner_user_id,chat_id,thread_id) DO UPDATE SET
       message_id=EXCLUDED.message_id,status='published',
       synced_revision=EXCLUDED.synced_revision,public_snapshot=EXCLUDED.public_snapshot,
-      pending_revision=NULL,last_error=NULL,updated_at=NOW()
+      pending_revision=NULL,last_error=NULL,removed_by_delete=FALSE,updated_at=NOW()
     WHERE profile_publications.synced_revision IS NULL OR
       profile_publications.synced_revision<=EXCLUDED.synced_revision
     RETURNING owner_user_id`,

@@ -103,7 +103,7 @@ export function createTelegramDispatcher(telegram:Telegram){
   async cancel(t:TransportTarget,messageId:number):Promise<void>{
    assertTarget(t);
    if(!Number.isSafeInteger(messageId)||messageId<=0)throw new Error("MPB_MESSAGE_ID_INVALID");
-   await telegram.deleteMessage(t.chatId,messageId);
+   if(await telegram.deleteMessage(t.chatId,messageId)!==true)throw Error("MPB_DELETE_UNCONFIRMED");
   },
  };
 }
