@@ -417,9 +417,11 @@ class ResidentRoomSafetyTests(unittest.TestCase):
 
     def test_missing_new_input_deletion_fails_and_still_cancels(self):
         client = RoomClient(input_deleted=False)
-        with self.assertRaisesRegex(RuntimeError, "ROOM_INPUT_MESSAGE_NOT_DELETED"):
-            asyncio.run(process_request(
-                client, {"request_id": "room-private-2", "action": "room_private_smoke"}))
+        result = asyncio.run(process_request(
+            client, {"request_id": "room-private-2", "action": "room_private_smoke"}))
+        self.assertEqual(result["status"], "FAIL")
+        self.assertEqual(result["error"], "ROOM_INPUT_MESSAGE_NOT_DELETED")
+        self.assertEqual(result["request_id"], "room-private-2")
         self.assertEqual(client.state, "menu")
         self.assertEqual(len(client.sent), 2)
 
