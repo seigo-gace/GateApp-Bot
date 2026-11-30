@@ -203,6 +203,110 @@ async def run(client,action):
         if TAG in (x.raw_text or "") and cb(x,b"pk:agree"):
             await click(x,b"pk:agree",lambda a:stklist(a) and "登録が完了" in (a.raw_text or ""),"pack_register",15)
         return out()
+    # Operate only the unique named synthetic fixture created by this test.
+    def fixture_payload(m,marker,pattern):
+        if not m:return None
+        raw=m.raw_text or ""
+        # Telethon entity offsets are UTF-16, not Python character offsets.
+        utf=raw.encode("utf-16-le")
+        for e in m.entities or []:
+            url=getattr(e,"url",None)
+            if not url:continue
+            tail=raw.encode("utf-16-le")[(e.offset+e.length)*2:].decode("utf-16-le",errors="ignore").split("\n",1)[0]
+            if marker not in tail:continue
+            u=urlparse(url);p=parse_qs(u.query).get("start",[])
+            if u.netloc.lower()=="t.me" and u.path.lower()=="/createvdobot" and len(p)==1 and re.fullmatch(pattern,p[0]):return p[0]
+        return None
+    async def owned(kind):
+        isstk=kind=="STK"
+        m=await deep("sticker" if isstk else "video",stklist if isstk else listing,kind.lower()+"_owned_list")
+        if not m:return None
+        if isstk and "絵文字一覧" in (m.raw_text or ""):m=await click(m,b"pk:kind_regular",stklist,"pack_regular")
+        p=fixture_payload(m,TAG+"-"+kind,r"ved_pk_open_[0-9]+_r[1-9][0-9]*" if isstk else r"ved_video_[A-Za-z0-9_-]{1,40}_r[1-9][0-9]*")
+        result[("pack" if isstk else "video")+"_owned_fixture_link_present"]=bool(p)
+        if not p:return None
+        old=await snapshot()
+        await client(functions.messages.StartBotRequest(bot=bot,peer=bot,random_id=secrets.randbits(62),start_param=p))
+        pred=pack if isstk else lambda a:TAG+"-VIDEO" in (a.raw_text or "") and bool(cb(a,b"edit:save"))
+        x=await wait(pred,old)
+        report(("pack" if isstk else "video")+"_owned_open",m,x)
+        return x
+    if phase=="video_owned":
+        m=await owned("VIDEO")
+        if not m:return out()
+        t=m.raw_text or ""
+        result["video_owned_published_protection"]="［保持］" in t
+        result["video_owned_delete_present"]=bool(cb(m,b"edit:delete"))
+        x=await enter(m,r"ved_title_r[1-9][0-9]*",lambda a:"タイトル" in (a.raw_text or "") and bool(cb(a,b"edit:back")),"video_owned_title")
+        if x:
+            m=await send(x,TAG+"-VIDEO-EDIT",lambda a:TAG+"-VIDEO-EDIT" in (a.raw_text or "") and bool(cb(a,b"edit:save")),"video_owned_title_input") or m
+            if TAG+"-VIDEO-EDIT" in (m.raw_text or ""):
+                await click(m,b"edit:save",lambda a:listing(a) and TAG+"-VIDEO-EDIT" in (a.raw_text or ""),"video_owned_save")
+        return out()
+    if phase=="pack_owned":
+        m=await owned("STK")
+        if not m:return out()
+        x=await enter(m,r"ved_pk_items_r[1-9][0-9]*",lambda a:"プレビュー：" in (a.raw_text or "") and bool(links(a,r"ved_pk_emoji_r[1-9][0-9]*")),"pack_owned_items")
+        if x:
+            y=await enter(x,r"ved_pk_emoji_r[1-9][0-9]*",lambda a:"関連付ける絵文字" in (a.raw_text or ""),"pack_owned_emoji")
+            if y:x=await send(y,"🌟",lambda a:"プレビュー：" in (a.raw_text or "") and "🌟" in (a.raw_text or ""),"pack_owned_emoji_input") or x
+            y=await enter(x,r"ved_pk_position_r[1-9][0-9]*",lambda a:"移動先の番号" in (a.raw_text or ""),"pack_owned_position")
+            if y:x=await send(y,"1",lambda a:"プレビュー：" in (a.raw_text or ""),"pack_owned_position_input") or x
+            m=await click(x,b"pk:editor",pack,"pack_owned_items_back") or m
+        return out()
+    if phase=="pack_owned_price":
+        m=await latest(pack)
+        if not m or not cb(m,b"pk:delete"):return out()
+        x=await enter(m,r"ved_pk_price_r[1-9][0-9]*",lambda a:bool(cb(a,b"pk:custom")),"pack_owned_price")
+        if not x:return out()
+        y=await click(x,b"pk:custom",lambda a:"希望するStars数" in (a.raw_text or ""),"pack_custom_price")
+        if not y:return out()
+        old=await snapshot()
+        invalid=await client.send_message(bot,"0")
+        err=await wait(lambda a:"1〜25000" in (a.raw_text or "") and "⚠" in (a.raw_text or ""),old)
+        result["pack_custom_invalid_error_observed"]=err is not None
+        if err:result["pack_custom_invalid_same_id"]=err.id==y.id
+        m=await send(err or y,"101",lambda a:pack(a) and "101" in (a.raw_text or ""),"pack_custom_price_input")
+        if m:
+            await click(m,b"pk:save",lambda a:stklist(a) and "変更が完了" in (a.raw_text or ""),"pack_owned_save",15)
+        return out()
+    if phase=="pack_buyer":
+        group=await client.get_entity(-1002373696859)
+        ms=await client.get_messages(group,search=TAG+"-STK",limit=15)
+        found=[m for m in ms if m.sender_id==bot.id and TAG+"-STK" in (m.raw_text or "")]
+        result["pack_public_fixture_found"]=bool(found)
+        payload=None
+        for m in found:
+            for row in m.buttons or []:
+                for b in row:
+                    u=urlparse(str(getattr(b,"url","") or ""));p=parse_qs(u.query).get("start",[])
+                    if u.netloc.lower()=="t.me" and u.path.lower()=="/createvdobot" and len(p)==1 and re.fullmatch(r"buy_sp_[a-f0-9]{24}",p[0]):payload=p[0]
+        result["pack_public_buy_link_present"]=bool(payload)
+        if not payload:return out()
+        old=await snapshot()
+        await client(functions.messages.StartBotRequest(bot=bot,peer=bot,random_id=secrets.randbits(62),start_param=payload))
+        m=await wait(lambda a:TAG+"-STK" in (a.raw_text or "") and "プレビュー" in (a.raw_text or ""),old)
+        result["pack_buyer_preview_observed"]=m is not None
+        if m:
+            result["pack_buyer_image_or_gif"]=bool(m.photo or m.gif)
+            result["pack_buyer_purchase_url"]=any("購入" in b.text and bool(getattr(b,"url",None)) for row in m.buttons or [] for b in row)
+            result["pack_buyer_no_registration_url"]=not any("/addstickers/" in str(getattr(b,"url","")) or "/addemoji/" in str(getattr(b,"url","")) for row in m.buttons or [] for b in row)
+            result["pack_buyer_left_button"]=bool(cb(m,b"sale:preview_prev"))
+            result["pack_buyer_right_button"]=bool(cb(m,b"sale:preview_next"))
+        return out()
+    if phase=="sales":
+        m=await deep("video",listing,"video_sales_entry")
+        if not m:return out()
+        home=await click(m,b"menu:home",lambda a:bool(cb(a,b"menu:sales")),"video_sales_home")
+        if not home:return out()
+        m=await click(home,b"menu:sales",lambda a:bool(cb(a,b"sales:history")),"video_sales_screen")
+        if not m:return out()
+        t=m.raw_text or ""
+        result["video_sales_fee_30"]="30%" in t
+        result["video_sales_share_70"]="70%" in t
+        h=await click(m,b"sales:history",lambda a:"履歴" in (a.raw_text or "") and bool(cb(a,b"sales:back")),"video_sales_history")
+        if h:await click(h,b"sales:back",lambda a:bool(cb(a,b"sales:history")),"video_sales_history_back")
+        return out()
     if phase=="public_read":
         group=await client.get_entity(-1002373696859)
         for kind in ("VIDEO","STK"):
