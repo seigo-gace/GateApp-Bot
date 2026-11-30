@@ -425,8 +425,8 @@ try{
    "SELECT count(*)::int AS n FROM announcement_application_sessions WHERE applicant_user_id=888010"
   )).rows[0].n,0);
  assert.equal((await pool.query(
-   "SELECT count(*)::int AS n FROM posting_deliveries WHERE operation_key='purge-delivery'"
-  )).rows[0].n,0);
+   "SELECT count(*)::int AS n FROM posting_deliveries WHERE operation_key='purge-delivery' AND status='archived' AND owner_delete_kind='notice' AND rendered_text IS NULL AND inline_buttons IS NULL AND telegram_message_id=5678"
+  )).rows[0].n,1);
  assert.equal(await purgeDisposableAnnouncements(),0);
  // Obsolete draft purging is bounded; a live draft is never removed.
  await pool.query(
