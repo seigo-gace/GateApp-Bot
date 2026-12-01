@@ -33,6 +33,9 @@ export function publicNavigationButton<T extends {text:string;url?:string;callba
  if(payload){
   if(button.copy_text||button.callback_data)
    throw Error("STARTLESS_BUTTON_TRANSPORT_CONFLICT");
+  // A forum posting doorway must navigate to the DM, not merely send a DM.
+  // Telegram may show its native Start control; preserve the opaque origin.
+  if(/^p_[A-Za-z0-9_-]{32}$/.test(payload))return button;
   return {...button,url:undefined,callback_data:STARTLESS_PREFIX+payload};
  }
  const start=gaybbsStartLink(button.url);
@@ -45,6 +48,17 @@ export function publicNavigationButton<T extends {text:string;url?:string;callba
  if(button.url==="https://t.me/CreateVdobot?start=creator")
   return {...button,url:"https://t.me/CreateVdobot"};
  return button;
+}
+/** All public posting-menu routes, including already published callback buttons.
+ * Do not redirect profile viewer, Room join or application callbacks here.
+ * A redirect conveys an opaque payload; the private start route authorizes it.
+ */
+export function isPostingMenuJumpPayload(payload:string):boolean{
+ return /^(?:p_[A-Za-z0-9_-]{32}|[mr]_[A-Za-z0-9_-]{16,48}|search|help|bugreport|talk|invite|link)$/.test(payload);
+}
+export function postingMenuJumpUrl(payload:string):string{
+ if(!isPostingMenuJumpPayload(payload))throw Error("POSTING_MENU_JUMP_INVALID");
+ return "https://t.me/"+STARTLESS_BOT+"?start="+payload;
 }
 export function callbackStartlessPayload(data:string):string|null{
  if(!data.startsWith(STARTLESS_PREFIX))return null;

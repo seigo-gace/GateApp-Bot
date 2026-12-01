@@ -87,9 +87,12 @@ export async function purgeRoomTerminal(
    await client.query(
     "DELETE FROM announcement_room_dispatches WHERE announcement_id=ANY($1::bigint[])",
     [linkedIds]);
+   // Keep the owner and exact original message IDs, never the meeting body.
    await client.query(
-    `DELETE FROM posting_deliveries
-      WHERE source_type='announcement' AND source_id=ANY($1::text[])`,
+    "UPDATE posting_deliveries SET status='archived',owner_delete_kind='room',owner_delete_revision=$2,owner_delete_expected_count=1,rendered_text=NULL,inline_buttons=NULL,updated_at=NOW() WHERE source_type='announcement' AND source_id=ANY($1::text[]) AND owner_user_id=$3 AND status='sent' AND telegram_message_id IS NOT NULL",
+    [linkedIds.map(String),expectedRevision,ownerUserId]);
+   await client.query(
+    "DELETE FROM posting_deliveries WHERE source_type='announcement' AND source_id=ANY($1::text[]) AND owner_delete_kind IS DISTINCT FROM 'room'",
     [linkedIds.map(String)]);
    await client.query(
     "DELETE FROM announcement_posts WHERE announcement_id=ANY($1::bigint[])",

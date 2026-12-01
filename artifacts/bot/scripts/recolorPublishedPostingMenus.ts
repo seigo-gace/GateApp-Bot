@@ -18,10 +18,18 @@ async function main(){
  if(process.env.GAYBBS_PUBLIC_MENU_RELEASE!=="enabled")throw Error("PUBLIC_MENUS_NOT_RELEASED");
  if(!process.env.DATABASE_URL)throw Error("DATABASE_URL_REQUIRED");
  const mode=process.argv[2]??"dry-run";
- const apply=mode==="--apply"||mode==="--resume";
+ const direct=mode==="--direct-dm-repair";
+ const apply=mode==="--apply"||mode==="--resume"||direct;
  const resume=mode==="--resume";
- if(process.argv.length>3||!["dry-run","--apply","--resume"].includes(mode))
-  throw Error("USAGE_DRY_RUN_OR_APPLY_OR_RESUME");
+ if((direct?process.argv.length!==4:process.argv.length>3)||!["dry-run","--apply","--resume","--direct-dm-repair"].includes(mode))
+  throw Error("USAGE_DRY_RUN_OR_APPLY_OR_RESUME_OR_DIRECT_DM_REPAIR");
+ // Only an independently audited list of exact existing message IDs is accepted.
+ const selected:unknown=direct?JSON.parse(process.argv[3]!):[];
+ if(!Array.isArray(selected)||selected.length>30||selected.some(x=>!Array.isArray(x)||x.length!==3||
+    !x.every(Number.isSafeInteger)||!CHATS.has(x[0])||x[1]<=0||x[2]<=0))
+  throw Error("DIRECT_DM_TARGETS_INVALID");
+ const wanted=new Set(selected.map(x=>x.join(":")));
+ if(wanted.size!==selected.length)throw Error("DIRECT_DM_TARGET_DUPLICATED");
  const pins=await pool.query<Pin>(`
   SELECT chat_id,message_thread_id,message_id,verified_by
   FROM topic_dm_entry_pins
@@ -47,24 +55,31 @@ async function main(){
     AND message_id IS NOT NULL AND verified_at IS NOT NULL
     AND $1::boolean=FALSE
   ORDER BY chat_id,message_thread_id`,[resume]);
+ const selectedPins=direct?pins.rows.filter(p=>wanted.has([Number(p.chat_id),Number(p.message_thread_id),Number(p.message_id)].join(":"))):pins.rows;
+ const selectedPanels=direct?[]:panels.rows;
+ if(direct&&selectedPins.length!==wanted.size)throw Error("DIRECT_DM_TARGET_NOT_VERIFIED");
+ if(direct)for(const p of selectedPins){
+  const owner=await pool.query("SELECT 1 FROM board_menu_panels WHERE chat_id=$1 AND message_id=$2 UNION ALL SELECT 1 FROM topic_board_posts WHERE chat_id=$1 AND message_id=$2",[p.chat_id,p.message_id]);
+  if(owner.rows.length)throw Error("DIRECT_DM_SHARED_POST_OWNER");
+ }
  const validate=(a:Pin|Panel)=>{
   const chat=Number(a.chat_id),thread=Number(a.message_thread_id);
   if(!CHATS.has(chat)||!Number.isSafeInteger(thread)||thread<=0||
      !Number.isSafeInteger(Number(a.message_id))||Number(a.message_id)<=0)
    throw Error("PIN_INVENTORY_INVALID");
  };
- for(const x of [...pins.rows,...panels.rows])validate(x);
+ for(const x of [...selectedPins,...selectedPanels])validate(x);
  console.log("POSTING_MENU_INVENTORY "+JSON.stringify({
-  existingTopicPins:pins.rows.length,existingPostingPanels:panels.rows.length,apply,resume,
+  existingTopicPins:selectedPins.length,existingPostingPanels:selectedPanels.length,apply,resume,
  }));
  if(!apply)return;
- if(!pins.rows.length&&!panels.rows.length)throw Error("NO_EXISTING_POSTING_MENU_MESSAGES");
+ if(!selectedPins.length&&!selectedPanels.length){if(direct)return;throw Error("NO_EXISTING_POSTING_MENU_MESSAGES");}
  const bot=new Telegraf(readConfiguredBotToken(),{telegram:{agent:new https.Agent({keepAlive:true,family:4})}});
  const identity=await bot.telegram.getMe();
  if(identity.username?.toLowerCase()!=="gaybbs_bot")throw Error("WRONG_BOT_IDENTITY");
  let changed=0,failed=0;
  const failureCodes:Record<string,number>={};
- for(const pin of pins.rows){
+ for(const pin of selectedPins){
   const chat=Number(pin.chat_id),thread=Number(pin.message_thread_id);
   try{
    const result=await refreshPublishedTopicDmEntry(bot.telegram,chat,thread);
@@ -82,7 +97,7 @@ async function main(){
   }
   await new Promise(resolve=>setTimeout(resolve,resume?2300:520));
  }
- for(const panel of panels.rows){
+ for(const panel of selectedPanels){
   const chat=Number(panel.chat_id),thread=Number(panel.message_thread_id);
   try{
    const result=await publishExistingMenuPanel(
@@ -98,7 +113,7 @@ async function main(){
   await new Promise(resolve=>setTimeout(resolve,520));
  }
  console.log("POSTING_MENU_EDIT_SUMMARY "+
-  JSON.stringify({existing:pins.rows.length+panels.rows.length,changed,failed,newMessages:0,failureCodes,resume}));
+  JSON.stringify({existing:selectedPins.length+selectedPanels.length,changed,failed,newMessages:0,failureCodes,resume}));
  if(failed)process.exitCode=1;
 }
 main().catch(error=>{

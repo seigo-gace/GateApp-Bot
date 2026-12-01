@@ -1,7 +1,7 @@
 import type { Telegram } from "telegraf";
 import { createTelegramDispatcher,type TransportButton } from "./telegramDispatcher.js";
 import { pool } from "../db/index.js";
-import { getVerifiedTopic, claimDelivery, acknowledgeDelivery, markDeliveryUnknown } from "./postingDelivery.js";
+import { getVerifiedTopic, claimDelivery, acknowledgeDelivery, markDeliveryUnknown, recordDeliveryMessages } from "./postingDelivery.js";
 import type { PostPurpose } from "./topicRouting.js";
 
 /** The same feature gate protects first publish and edit-in-place. */
@@ -59,7 +59,8 @@ export async function publishPost(telegram:Telegram, req:PublishRequest):
   try{
    const messageId=await createTelegramDispatcher(telegram).publish(
     {chatId:topic.chatId,threadId:topic.threadId},
-    {text:req.text,parseMode:"HTML",buttons:req.buttons,media:req.media});
+    {text:req.text,parseMode:"HTML",buttons:req.buttons,media:req.media},
+    ids=>recordDeliveryMessages(claimed.delivery.id,ids));
    await acknowledgeDelivery(claimed.delivery.id,messageId,req.text);
    return {messageId,chatId:topic.chatId,threadId:topic.threadId};
   }catch(error){

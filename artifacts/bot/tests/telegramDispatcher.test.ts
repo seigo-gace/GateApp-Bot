@@ -33,3 +33,17 @@ test("never send to guessed, missing or wrong-group topics",async()=>{
  await assert.rejects(()=>d.publish({chatId:-100123,threadId:0},{text:"oops"}),/UNVERIFIED/);
  await assert.rejects(()=>d.revise({chatId:-100123,threadId:1},0,{text:"bad"}),/INVALID/);
 });
+
+test("MPB records every sent message ID in original media order",async()=>{
+ const seen:number[][]=[];
+ const fake={
+  sendMessage:async()=>({message_id:70}),
+  sendSticker:async()=>({message_id:71}),
+  sendMediaGroup:async()=>[{message_id:72},{message_id:73}],
+  sendVideo:async()=>({message_id:74}),
+ } as unknown as Telegram;
+ const id=await createTelegramDispatcher(fake).publish({chatId:-1003847210571,threadId:23},
+  {text:"notice",media:[{kind:"sticker",fileId:"s"},{kind:"photo",fileId:"p"},{kind:"video",fileId:"v"}]},
+  async ids=>{seen.push(ids);});
+ assert.equal(id,70);assert.deepEqual(seen,[[70],[71],[72,73]]);
+});

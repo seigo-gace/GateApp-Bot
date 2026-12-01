@@ -2,6 +2,9 @@
  * CI assigns temporary Postgres 16 and a dedicated test database.
  */
 import assert from "node:assert/strict";
+import {backfillRecruitmentCards} from "../src/services/recruitmentCardBackfill.js";
+import {renderRecruitmentPreview,renderRecruitmentCard,type RecruitmentInput} from "../src/services/recruitmentCompose.js";
+import {resolveRecruitmentPanel} from "../src/services/recruitmentPublicView.js";
 import {runMigrations} from "../src/db/migrate.js";
 import {pool,closePool,configureGaybbsDatabaseWaits} from "../src/db/index.js";
 import {submitApplication,decideApplication} from "../src/services/announcementApplications.js";
@@ -20,6 +23,11 @@ import {currentDmTextOwner} from "../src/services/dmInputOwner.js";
 import {claimDelivery,markDeliveryUnknown} from "../src/services/postingDelivery.js";
 import {makeNoticeApplicationLink,makeApplicationLink} from "../src/services/applicationLinks.js";
 import {isNoticeApplicationLink} from "../src/bot/noticeInteractions.js";
+import {registerStartlessNavigationHandlers} from "../src/bot/startlessNavigationHandlers.js";
+import {activateMenuOrigin} from "../src/services/menuOriginRepository.js";
+import {tokenHash} from "../src/services/menuOrigin.js";
+import {startSearchEditor} from "../src/bot/searchHandlers.js";
+import {getSearchSession} from "../src/services/searchRepository.js";
 if(!process.env.DATABASE_URL?.endsWith("/gaybbs_test"))
  throw new Error("INTEGRATION_MUST_USE_GAYBBS_TEST_DB");
 
@@ -417,8 +425,8 @@ try{
    "SELECT count(*)::int AS n FROM announcement_application_sessions WHERE applicant_user_id=888010"
   )).rows[0].n,0);
  assert.equal((await pool.query(
-   "SELECT count(*)::int AS n FROM posting_deliveries WHERE operation_key='purge-delivery'"
-  )).rows[0].n,0);
+   "SELECT count(*)::int AS n FROM posting_deliveries WHERE operation_key='purge-delivery' AND status='archived' AND owner_delete_kind='notice' AND rendered_text IS NULL AND inline_buttons IS NULL AND telegram_message_id=5678"
+  )).rows[0].n,1);
  assert.equal(await purgeDisposableAnnouncements(),0);
  // Obsolete draft purging is bounded; a live draft is never removed.
  await pool.query(
@@ -476,10 +484,17 @@ try{
   ["SELECT 1 FROM room_source_events WHERE room_id=$1",[roomId]],
   ["SELECT 1 FROM room_status_message_edits WHERE edit_id=$1",[endEdit!.editId]],
   ["SELECT 1 FROM announcement_posts WHERE announcement_id=$1",[linkedId]],
-  ["SELECT 1 FROM posting_deliveries WHERE operation_key=$1",["db-room-delivery"]],
+
  ] as const){
   assert.equal((await pool.query(query,[...params])).rows.length,0,query);
  }
+ const retained=await pool.query("SELECT owner_user_id,telegram_message_id,status,owner_delete_kind,rendered_text,inline_buttons FROM posting_deliveries WHERE operation_key=$1",["db-room-delivery"]);
+ assert.equal(retained.rows.length,1);
+ assert.equal(Number(retained.rows[0].telegram_message_id),87654);
+ assert.equal(retained.rows[0].status,"archived");
+ assert.equal(retained.rows[0].owner_delete_kind,"room");
+ assert.equal(retained.rows[0].rendered_text,null);
+ assert.equal(retained.rows[0].inline_buttons,null);
  assert.equal(edits.length,1,"Telegram terminal edit must remain, no deletion calls");
  console.log("GAYBBS_DB_ROOM_LIVE_END_BADGES_POST_KEPT_DB_PURGED=PASS");
  // Regression: a recruitment may be full before ROOM starts. Its public
@@ -744,5 +759,104 @@ try{
  console.log("GAYBBS_DB_NOTICE_REAL_CALLBACK_REPEAT_PUBLICATION=PASS");
  console.log("GAYBBS_DB_NOTICE_ENTRY_OWNER_AND_KIND=PASS");
  console.log("GAYBBS_DB_STANDALONE_NOTICE_PARTICIPATION=PASS");
+ // Migration on real isolated PostgreSQL with fake Telegram: preserve message ID,
+ // full published identity and body, and do not send or delete anything.
+ const legacyInput:RecruitmentInput={mode:"manual",title:"Legacy CI recruitment",body:"body\nsecond line",nickname:"CI user",heightCm:175,weightKg:80,age:40,position:"リバ",purposeCodes:[],placeCodes:[],likeTags:[],loveTags:[]};
+ const legacySource=await pool.query(
+  `INSERT INTO announcement_posts(request_key,owner_user_id,kind,text,status,conditions,purpose_codes,place_codes)
+    VALUES('ci-recruit-backfill',991821,'recruitment',$1,'published',$2::jsonb,'{}','{}') RETURNING announcement_id,revision`,
+  [legacyInput.body,JSON.stringify({...legacyInput,inputMode:"manual"})]);
+ const legacyId=String(legacySource.rows[0].announcement_id);
+ await pool.query(
+  `INSERT INTO posting_deliveries(source_type,source_id,owner_user_id,source_revision,posting_topic_id,operation_key,status,telegram_message_id,inline_buttons,rendered_text)
+    VALUES('announcement',$1,991821,$2,$3,'ci-recruit-backfill-delivery','sent',987654,'[]'::jsonb,$4)`,
+  [legacyId,legacySource.rows[0].revision,publicationTopic,renderRecruitmentPreview(legacyInput)]);
+ let migrated=0;
+ const legacyTelegram={
+  async getChat(id:number){assert.equal(id,991821);return {id,username:"ci_recruitment_owner"};},
+  async editMessageText(chatId:number,messageId:number,_inline:unknown,body:string,extra:any){
+   assert.equal(chatId,-1002373696859);assert.equal(messageId,987654);
+   assert.equal(body,renderRecruitmentCard(legacyInput));assert.equal(extra.parse_mode,"HTML");
+   assert.deepEqual(extra.reply_markup.inline_keyboard.map((r:any)=>r.map((x:any)=>x.text)),[["🪪","🖼️","🎞️","💖","💘"],["連絡する"]]);
+   migrated++;return {message_id:messageId,chat:{id:chatId}};
+  },
+  async sendMessage(){throw Error("BACKFILL_MUST_NOT_SEND");},
+  async deleteMessage(){throw Error("BACKFILL_MUST_NOT_DELETE");}
+ } as unknown as Telegram;
+ const dry=await backfillRecruitmentCards(legacyTelegram,true);
+ assert.ok(dry.eligibleReceipts>=1);assert.equal(migrated,0);
+ const changed=await backfillRecruitmentCards(legacyTelegram,false);
+ assert.equal(changed.updatedReceipts,1);assert.equal(migrated,1);
+ const legacyRow=(await pool.query("SELECT conditions,status FROM announcement_posts WHERE announcement_id=$1",[legacyId])).rows[0];
+ assert.equal(legacyRow.status,"published");
+ const resolved=await resolveRecruitmentPanel(legacyRow.conditions.viewToken,-1002373696859,987654);
+ assert.equal(resolved?.basic.nickname,"CI user");
+ assert.equal(resolved?.input.body,legacyInput.body);
+ assert.equal(await resolveRecruitmentPanel(legacyRow.conditions.viewToken,-1002373696859,987655),null);
+ const readback=await backfillRecruitmentCards(legacyTelegram,true);
+ assert.ok(readback.alreadyCurrent>=1);
+ assert.equal((await backfillRecruitmentCards(legacyTelegram,false)).updatedReceipts,0);
+ assert.equal(migrated,1);
+ console.log("GAYBBS_DB_RECRUITMENT_BACKFILL_SAME_MESSAGE_ID_AND_VIEW=PASS");
+ // Actual L0 search callback + isolated database + shared search wizard.
+ const guideActions:Array<{pattern:RegExp;handler:Function}>=[];
+ registerStartlessNavigationHandlers({action(pattern:RegExp,handler:Function){guideActions.push({pattern,handler});}} as any);
+ const guideAction=guideActions.find(x=>x.pattern.test("gdm:search"))!;
+ const guideUser=991888;
+ let mid=80000;
+ const guideSent:Array<{text:string;rows:any[][]}>=[];
+ const guideTelegram={
+  async sendMessage(chatId:number,text:string,extra:any){
+   assert.equal(chatId,guideUser);guideSent.push({text,rows:extra.reply_markup.inline_keyboard});
+   return {message_id:++mid};
+  },
+  async editMessageText(){throw Error("GUIDE_MUST_DELIVER_NEW_DM");},
+  async editMessageReplyMarkup(){throw Error("GUIDE_MUST_NOT_EDIT_PUBLIC");},
+  async deleteMessage(){throw Error("GUIDE_MUST_NOT_DELETE");}
+ } as unknown as Telegram;
+ const press=async(chatId:number,messageId:number,payload:string)=>{
+  const data="gdm:"+payload;const replies:any[][]=[];
+  await guideAction.handler({from:{id:guideUser},chat:{id:chatId,type:"supergroup"},
+   match:guideAction.pattern.exec(data),callbackQuery:{data,message:{message_id:messageId}},
+   telegram:guideTelegram,answerCbQuery:async(...args:any[])=>{replies.push(args);}});
+  return replies;
+ };
+ const groups=[[-1003847210571,"national"],[-1002373696859,"video"],[-1003770334893,"category"]] as const;
+ let baseRows:string[][]|undefined;
+ for(const [i,[chatId,boardKey]] of groups.entries()){
+  const panel=(await pool.query(`INSERT INTO board_menu_panels(chat_id,message_thread_id,panel_type,message_id,state,pinned,verified_by,verified_at)
+    VALUES($1,8801,'general_guide',8811,'published',TRUE,123,NOW()) RETURNING panel_id`,[chatId])).rows[0].panel_id;
+  const posting=(await pool.query(`INSERT INTO board_menu_panels(chat_id,message_thread_id,panel_type,message_id,state,pinned,verified_by,verified_at)
+    VALUES($1,8802,'posting',8812,'published',TRUE,123,NOW()) RETURNING panel_id`,[chatId])).rows[0].panel_id;
+  await pool.query(`INSERT INTO topic_board_posts(board_key,chat_id,message_thread_id,message_id,state,verified_by)
+    VALUES($1,$2,8801,8813,'published',123)`,[boardKey,chatId]);
+  const searchToken="m_"+String(i+1).repeat(32),helpToken="m_"+String(i+4).repeat(32),postToken="m_"+String(i+7).repeat(32);
+  for(const [token,id,feature] of [[searchToken,panel,"search"],[helpToken,panel,"help"],[postToken,posting,"search"]]){
+   await pool.query("INSERT INTO board_menu_entry_tokens(token_hash,panel_id,feature,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL '1 day')",[tokenHash(String(token).slice(2)),id,feature]);
+  }
+  const before=guideSent.length;
+  for(const [message,payload] of [[8811,searchToken],[8813,searchToken],[8813,"search"],[8812,postToken],[8811,helpToken],[8812,"search"]] as const){
+   assert.deepEqual(await press(chatId,message,payload),[[undefined,{url:"https://t.me/GayBBS_bot?start="+payload,cache_time:0}]]);
+  }
+  assert.equal(guideSent.length,before,"public callback must jump, never push a DM");
+  // Simulate the subsequent private deep-link entry using the real token authority and search editor.
+  for(const payload of [searchToken,postToken,"search"]){
+   if(payload.startsWith("m_")){
+    const origin=await activateMenuOrigin(guideUser,payload);
+    assert.equal(origin.feature,"search");assert.equal(origin.chatId,chatId);
+   }
+   await startSearchEditor(guideTelegram,guideUser,undefined,true);
+   const sent=guideSent.at(-1)!;
+   assert.match(sent.text,/^🔍 検索\/フィルター/);
+   const labels=sent.rows.map(row=>row.map(x=>x.text));
+   baseRows??=labels;assert.deepEqual(labels,baseRows);
+   assert.equal((await getSearchSession(guideUser))?.screenMessageId,mid);
+  }
+  assert.equal(guideSent.length,before+3);
+ }
+ // Compare actual shared DM entry with the guide's rendered editor.
+ await startSearchEditor(guideTelegram,guideUser,undefined,true);
+ assert.deepEqual(guideSent.at(-1)!.rows.map(row=>row.map(x=>x.text)),baseRows);
+ console.log("GAYBBS_DB_GENERAL_GUIDE_SEARCH_JUMP_AND_PRIVATE_EDITOR=PASS");
  console.log("GAYBBS_DB_MIGRATION_AND_APPLICATION_CONCURRENCY=PASS");
 }finally{await closePool();}

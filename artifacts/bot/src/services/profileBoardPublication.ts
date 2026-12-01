@@ -35,9 +35,10 @@ export async function publishProfileToAllBoards(
  for(const topic of destinations){
   const existing=pubs.find(p=>p.chatId===topic.chatId&&p.threadId===topic.threadId);
   // A hidden or uncertain post must not prevent independent boards from updating.
-  if(existing&&existing.status!=="published"){blocked++;continue;}
+  const deleted=existing?.status==="hidden"&&existing.removedByDelete===true;
+  if(existing&&existing.status!=="published"&&!deleted){blocked++;continue;}
   try{
-   if(existing){
+   if(existing&&!deleted){
     const result=await revisePublishedProfile(telegram,ownerId,profile,topic.id);
     if(!result)throw Error("PROFILE_PUBLICATION_STATE_CHANGED");
     if(result.updated)updated++;else unchanged++;

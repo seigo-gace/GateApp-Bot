@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {compactProfileRows,sourceData} from "../src/bot/profileCompactHandlers.js";
+import {compactProfileRows,sourceData,compactProfilePublicationDigest} from "../src/bot/profileCompactHandlers.js";
 import {sendProfileAlbum} from "../src/bot/profileViewerHandlers.js";
 import {PROFILE_ALBUM_LIMIT,appendProfileMedia,numberProfileMedia} from "../src/services/profileMedia.js";
 import {renderPublicProfile} from "../src/services/profileCore.js";
@@ -90,4 +90,16 @@ test("only the original entered values are copied from recruitment, Room or appl
   assert.equal(result.likeTags?.length,1);
   assert.deepEqual(source,original,"profile draft creation may not mutate the source draft");
  }
+});
+
+test("public profile deletion adds only one row, binds exact publication identity",()=>{
+ const d=draft("saved"),base=compactProfileRows(d).reply_markup.inline_keyboard;
+ const p={chatId:-1003847210571,threadId:1,messageId:22,status:"published",syncedRevision:8};
+ const digest=compactProfilePublicationDigest([p]);
+ assert.ok(digest);
+ const rows=compactProfileRows(d,digest).reply_markup.inline_keyboard;
+ assert.deepEqual(rows.slice(0,-1),base);
+ assert.equal(rows.at(-1)?.[0]?.text,"🗑 投稿を削除");
+ assert.equal(compactProfilePublicationDigest([{...p,status:"hidden"}]),undefined);
+ assert.notEqual(compactProfilePublicationDigest([{...p,messageId:23}]),digest);
 });

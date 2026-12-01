@@ -110,6 +110,7 @@ export async function runMigrations(): Promise<void> {
       );
       ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS public_snapshot JSONB;
       ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS pending_revision INTEGER;
+      ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS removed_by_delete BOOLEAN NOT NULL DEFAULT FALSE;
       CREATE INDEX IF NOT EXISTS profile_pub_status_idx
         ON profile_publications(status);
       CREATE TABLE IF NOT EXISTS profile_view_links (
@@ -364,6 +365,11 @@ export async function runMigrations(): Promise<void> {
 
       ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS inline_buttons JSONB;
       ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS rendered_text TEXT;
+      ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS telegram_message_ids JSONB;
+      ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS telegram_deleted_message_ids JSONB;
+      ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS owner_delete_kind TEXT;
+      ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS owner_delete_revision INTEGER;
+      ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS owner_delete_expected_count INTEGER;
 
       CREATE TABLE IF NOT EXISTS public_post_drafts (
         owner_user_id BIGINT NOT NULL,
