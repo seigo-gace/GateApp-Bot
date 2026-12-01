@@ -7,13 +7,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 import type { Telegram } from "telegraf";
 import * as targetRepo from "../repositories/targetRepo.js";
-import { onlineMembership } from "./onlineGateAccess.js";
-import { commonGayBbsApproval } from "../modules/gaybbsApproval/handlers.js";
 import { getVerifiedTopic } from "./postingDelivery.js";
 import { assertFeatureReleased, publishPost } from "./publishService.js";
 import { escapeProfileHtml } from "./profileCore.js";
 import { pool } from "../db/index.js";
-import { handleTumblrEntryBridge, type EntryBridgeInput, type EntryBridgeOutput } from "./tumblrGateEntry.js";
+import { eligible, handleTumblrEntryBridge, type EntryBridgeInput, type EntryBridgeOutput } from "./tumblrGateEntry.js";
 
 export type TumblrBridgeInput = {
   action: "authorize"|"member"|"publish"|"lookup"|"readback"|EntryBridgeInput["action"];
@@ -51,10 +49,7 @@ export async function handleTumblrBridge(
  if(input.action==="member"){
    const user=Number(input.user_id);
    if(!Number.isSafeInteger(user)||user<=0)throw new Error("BRIDGE_MEMBER_INVALID");
-   const member=await onlineMembership(telegram,topic.chatId,user);
-   if(member!=="member")return {verified:false};
-   const approved=await commonGayBbsApproval(telegram,user,group.target_id);
-   return {verified:approved===true};
+   return {verified:await eligible(telegram,topic.chatId,group.target_id,user)};
  }
  // Existing MPB ledger is authoritative; readback does not repost.
  if(input.action==="readback"){

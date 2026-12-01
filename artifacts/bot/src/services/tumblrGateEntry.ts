@@ -41,7 +41,7 @@ export function tumblrEntryUrl(link:string,username:string):string{
  if(username.toLowerCase()!=="gaybbs_bot")throw Error("BRIDGE_BOT_IDENTITY");
  return "https://t.me/"+username+"?start="+tumblrEntryPayload(link);
 }
-async function eligible(telegram:Telegram,chatId:number,targetId:number,user:number):Promise<boolean>{
+export async function eligible(telegram:Telegram,chatId:number,targetId:number,user:number):Promise<boolean>{
  if((await blacklistRepo.getBlacklisted(user))?.status==="blocked")return false;
  return await onlineMembership(telegram,chatId,user)==="member" &&
         await commonGayBbsApproval(telegram,user,targetId)===true;
@@ -62,7 +62,15 @@ export async function handleTumblrEntryStart(ctx:Context,payload:string):Promise
   }
   // Real Telegram private update, never a browser-submitted user ID.
   // This is an entry intent, NOT approval/membership or a reward grant.
-  await pool.query("INSERT INTO tumblr_entry_visits(link_id,tg_user_id) VALUES($1,$2) ON CONFLICT(link_id,tg_user_id) DO NOTHING",[link,user]);
+  // Serialize sequence allocation and commits per link, so cursor reads
+  // cannot skip a later-committing lower sequence.
+  const client=await pool.connect();
+  try{
+   await client.query("BEGIN");
+   await client.query("SELECT link_id FROM tumblr_entry_links WHERE link_id=$1 FOR UPDATE",[link]);
+   await client.query("INSERT INTO tumblr_entry_visits(link_id,tg_user_id) VALUES($1,$2) ON CONFLICT(link_id,tg_user_id) DO NOTHING",[link,user]);
+   await client.query("COMMIT");
+  }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
   if(await eligible(ctx.telegram,topic.chatId,group.target_id,user)){
    try{await ctx.deleteMessage()}catch{}
    await ctx.reply("受付を記録しました。参加条件の確認結果が反映されます。");
