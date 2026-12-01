@@ -666,15 +666,21 @@ class TumblrResidentAcceptanceTests(unittest.TestCase):
         client=MockClient()
         client.get_me=AsyncMock(return_value=SimpleNamespace(id=123))
         client.get_entity=AsyncMock(return_value=SimpleNamespace(id=7,bot=True,username="GayBBS_bot"))
-        client.get_messages=AsyncMock(return_value=SimpleNamespace(id=27,out=False,sender_id=7,raw_text="企画「TEST-no-prize-abcdef012345」の結果：当選"))
+        client.get_messages=AsyncMock(return_value=[SimpleNamespace(id=92,out=False,sender_id=7,raw_text="企画「TEST-no-prize-abcdef012345」の結果：当選")])
         with tempfile.TemporaryDirectory() as directory:
             root=pathlib.Path(directory)
             (root/"bug_report_userbot_account.txt").write_text("123")
             with patch.object(smoke,"SECRETS",root),patch.object(smoke,"manifest",return_value={"campaign":"TEST-no-prize-abcdef012345","message_id":27}):
                 result=asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
                 self.assertTrue(result["recipient_dm_visible"])
-                client.get_messages.return_value.sender_id=9
-                with self.assertRaisesRegex(RuntimeError,"TUMBLR_TEST_DM_UNVERIFIED"):
+                client.get_messages.assert_awaited_with(client.get_entity.return_value,limit=60)
+                client.get_messages.return_value[0].sender_id=9
+                with patch.object(smoke.asyncio,"sleep",new=AsyncMock()):
+                    with self.assertRaisesRegex(RuntimeError,"TUMBLR_TEST_DM_UNVERIFIED"):
+                        asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
+                client.get_messages.return_value[0].sender_id=7
+                client.get_messages.return_value.append(SimpleNamespace(id=93,out=False,sender_id=7,raw_text="企画「TEST-no-prize-abcdef012345」の結果：当選"))
+                with self.assertRaisesRegex(RuntimeError,"TUMBLR_TEST_DM_DUPLICATE"):
                     asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
 
 if __name__ == "__main__":
