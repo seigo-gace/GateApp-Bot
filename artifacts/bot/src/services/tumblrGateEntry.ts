@@ -102,9 +102,10 @@ export async function handleTumblrEntryBridge(
  const args=[op,topicId,ownerId,user];
  const query="SELECT state,message_id,payload_digest FROM tumblr_dm_deliveries WHERE operation_key=$1 AND posting_topic_id=$2 AND owner_user_id=$3 AND recipient_user_id=$4";
  if(input.action==="winner_readback"){
-  if(typeof input.message_id!=="string"||!/^[1-9][0-9]{0,15}$/.test(input.message_id))throw Error("BRIDGE_MESSAGE_INVALID");
+  if(input.message_id!==undefined&&(typeof input.message_id!=="string"||!/^[1-9][0-9]{0,15}$/.test(input.message_id)))throw Error("BRIDGE_MESSAGE_INVALID");
   const existing=(await pool.query(query,args)).rows[0];
-  return {verified:existing?.state==="sent"&&String(existing.message_id)===input.message_id};
+  const verified=existing?.state==="sent"&&(input.message_id===undefined||String(existing.message_id)===input.message_id);
+  return verified?{verified:true,message_id:String(existing.message_id)}:{verified:false};
  }
  if(typeof input.text!=="string"||!input.text.trim()||input.text.length>2000)throw Error("BRIDGE_TEXT_INVALID");
  const digest=createHash("sha256").update(input.text,"utf8").digest("hex");
