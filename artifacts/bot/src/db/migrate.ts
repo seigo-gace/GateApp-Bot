@@ -335,6 +335,7 @@ export async function runMigrations(): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         UNIQUE(link_id,tg_user_id)
       );
+      ALTER TABLE tumblr_entry_visits ADD COLUMN IF NOT EXISTS initial_membership TEXT NOT NULL DEFAULT 'unknown' CHECK(initial_membership IN ('member','not_member','unknown'));
       CREATE INDEX IF NOT EXISTS tumblr_entry_visit_cursor ON tumblr_entry_visits(link_id,event_seq);
       CREATE TABLE IF NOT EXISTS tumblr_dm_deliveries (
         operation_key TEXT PRIMARY KEY CHECK(operation_key ~ '^[0-9a-f]{64}$'),

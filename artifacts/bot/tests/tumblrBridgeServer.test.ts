@@ -39,3 +39,13 @@ test("Tumblr URL rows preserve original and CM buttons without accepting callbac
  assert.throws(()=>tumblrUrlRows([[{text:"x",callback_data:"x"}]]),/BRIDGE_BUTTONS_INVALID/);
  assert.throws(()=>tumblrUrlRows([[{text:"x",url:"https://a:b@example.com/"}]]),/BRIDGE_BUTTONS_INVALID/);
 });
+
+import {newJoinState} from "../src/services/tumblrGateEntry.js";
+test("new admission needs a pre-entry nonmember observation and later GATE receipt",()=>{
+ assert.equal(newJoinState("member",false,"1800000000",true),"existing");
+ assert.equal(newJoinState("not_member",true,"1800000000",true),"existing");
+ assert.equal(newJoinState("unknown",false,"1800000000",true),"unknown");
+ assert.equal(newJoinState("not_member",false,null,true),"pending");
+ assert.equal(newJoinState("not_member",false,"1800000000",false),"pending");
+ assert.equal(newJoinState("not_member",false,"1800000000",true),"verified");
+});

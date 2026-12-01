@@ -11,7 +11,7 @@ import {onlineMembership} from "./onlineGateAccess.js";
 import {commonGayBbsApproval,startGayBbsAdmission} from "../modules/gaybbsApproval/handlers.js";
 
 export type EntryBridgeInput={
- action:"campaign_capabilities"|"entry_link"|"entry_events"|"winner_dm"|"winner_readback";
+ action:"campaign_capabilities"|"entry_link"|"entry_events"|"entry_join_status"|"winner_dm"|"winner_readback";
  destination:string;
  link_id?:string;
  after?:string;
@@ -25,6 +25,8 @@ export type EntryBridgeOutput={
  public_url?:string;
  events?:{seq:string;user_id:string;opened_at:number}[];
  has_next?:boolean;
+ join_status?:"verified"|"existing"|"pending"|"unknown";
+ joined_at?:number;
 };
 const linkPattern=/^[A-Za-z0-9_-]{24}$/;
 const recipientPattern=/^[1-9][0-9]{0,12}$/;
@@ -64,11 +66,13 @@ export async function handleTumblrEntryStart(ctx:Context,payload:string):Promise
   // This is an entry intent, NOT approval/membership or a reward grant.
   // Serialize sequence allocation and commits per link, so cursor reads
   // cannot skip a later-committing lower sequence.
+  const before=await onlineMembership(ctx.telegram,topic.chatId,user);
   const client=await pool.connect();
   try{
    await client.query("BEGIN");
    await client.query("SELECT link_id FROM tumblr_entry_links WHERE link_id=$1 FOR UPDATE",[link]);
-   await client.query("INSERT INTO tumblr_entry_visits(link_id,tg_user_id) VALUES($1,$2) ON CONFLICT(link_id,tg_user_id) DO NOTHING",[link,user]);
+   // Unknown historic visits stay unknown. The first visit is immutable.
+   await client.query("INSERT INTO tumblr_entry_visits(link_id,tg_user_id,initial_membership) VALUES($1,$2,$3) ON CONFLICT(link_id,tg_user_id) DO NOTHING",[link,user,before]);
    await client.query("COMMIT");
   }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
   if(await eligible(ctx.telegram,topic.chatId,group.target_id,user)){
@@ -81,11 +85,35 @@ export async function handleTumblrEntryStart(ctx:Context,payload:string):Promise
   await ctx.reply("この参加リンクを確認できません。元の案内から開き直してください。");
  }
 }
+/** No membership-only or unknown historical proof counts as new admission. */
+export function newJoinState(initial:unknown,prior:unknown,joined:unknown,current:boolean):
+ "verified"|"existing"|"pending"|"unknown"{
+ if(initial==="member"||prior===true)return "existing";
+ if(initial!=="not_member"||prior!==false)return "unknown";
+ if(typeof joined!=="string"||!recipientPattern.test(joined)||!current)return "pending";
+ return "verified";
+}
 export async function handleTumblrEntryBridge(
  telegram:Telegram,input:{action:string;destination:string;link_id?:string;after?:string;user_id?:string;operation_key?:string;message_id?:string;text?:string},
  topicId:number,chatId:number,targetId:number,ownerId:number,
 ):Promise<(EntryBridgeOutput&{verified?:boolean;message_id?:string})|null>{
  if(input.action==="campaign_capabilities")return {verified:true,contract:"tumblr-gate-v1"};
+ if(input.action==="entry_join_status"){
+  const link=input.link_id,user=input.user_id;
+  if(typeof link!=="string"||!linkPattern.test(link)||typeof user!=="string"||!recipientPattern.test(user))throw Error("BRIDGE_JOIN_INVALID");
+  const row=(await pool.query(
+   "SELECT v.initial_membership, "+
+   "EXISTS(SELECT 1 FROM invite_links i WHERE i.target_id=$4 AND i.tg_user_id=v.tg_user_id AND i.used_at < v.created_at) AS prior, "+
+   "(SELECT FLOOR(EXTRACT(EPOCH FROM MIN(i.used_at)))::bigint::text FROM invite_links i WHERE i.target_id=$4 AND i.tg_user_id=v.tg_user_id AND i.used_at >= v.created_at) AS joined "+
+   "FROM tumblr_entry_visits v JOIN tumblr_entry_links l ON l.link_id=v.link_id "+
+   "WHERE v.link_id=$1 AND l.posting_topic_id=$2 AND l.owner_user_id=$3 AND v.tg_user_id=$5",
+   [link,topicId,ownerId,targetId,user])).rows[0];
+  if(!row)return {verified:false,join_status:"unknown"};
+  const state=newJoinState(row.initial_membership,row.prior,row.joined,
+   row.initial_membership==="not_member"&&!row.prior&&row.joined!==null
+    ?await eligible(telegram,chatId,targetId,Number(user)):false);
+  return state==="verified"?{verified:true,join_status:state,joined_at:Number(row.joined)}:{verified:false,join_status:state};
+ }
  if(input.action==="entry_link"||input.action==="entry_events"){
   const link=input.link_id;
   if(typeof link!=="string"||!linkPattern.test(link))throw Error("BRIDGE_LINK_INVALID");
