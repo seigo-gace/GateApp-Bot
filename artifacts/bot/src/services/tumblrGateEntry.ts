@@ -1,0 +1,130 @@
+/** Existing GayBBS owner: opaque public GATE entrance and private delivery receipts.
+ * No new Bot, public HTTP service, or campaign/reward database.
+ */
+import {createHash} from "node:crypto";
+import type {Context, Telegram} from "telegraf";
+import {pool} from "../db/index.js";
+import * as targetRepo from "../repositories/targetRepo.js";
+import * as blacklistRepo from "../repositories/blacklistRepo.js";
+import {getVerifiedTopic} from "./postingDelivery.js";
+import {onlineMembership} from "./onlineGateAccess.js";
+import {commonGayBbsApproval,startGayBbsAdmission} from "../modules/gaybbsApproval/handlers.js";
+
+export type EntryBridgeInput={
+ action:"campaign_capabilities"|"entry_link"|"entry_events"|"winner_dm"|"winner_readback";
+ destination:string;
+ link_id?:string;
+ after?:string;
+ user_id?:string;
+ operation_key?:string;
+ message_id?:string;
+ text?:string;
+};
+export type EntryBridgeOutput={
+ contract?:string;
+ public_url?:string;
+ events?:{seq:string;user_id:string;opened_at:number}[];
+ has_next?:boolean;
+};
+const linkPattern=/^[A-Za-z0-9_-]{24}$/;
+const recipientPattern=/^[1-9][0-9]{0,12}$/;
+const eventPattern=/^[0-9a-f]{64}$/;
+export function tumblrEntryPayload(link:string):string{
+ if(!linkPattern.test(link))throw Error("BRIDGE_LINK_INVALID");
+ return "tc_"+link;
+}
+export function parseTumblrEntryPayload(payload:string):string{
+ if(!payload.startsWith("tc_")||!linkPattern.test(payload.slice(3)))throw Error("BRIDGE_LINK_INVALID");
+ return payload.slice(3);
+}
+export function tumblrEntryUrl(link:string,username:string):string{
+ if(username.toLowerCase()!=="gaybbs_bot")throw Error("BRIDGE_BOT_IDENTITY");
+ return "https://t.me/"+username+"?start="+tumblrEntryPayload(link);
+}
+async function eligible(telegram:Telegram,chatId:number,targetId:number,user:number):Promise<boolean>{
+ if((await blacklistRepo.getBlacklisted(user))?.status==="blocked")return false;
+ return await onlineMembership(telegram,chatId,user)==="member" &&
+        await commonGayBbsApproval(telegram,user,targetId)===true;
+}
+export async function handleTumblrEntryStart(ctx:Context,payload:string):Promise<void>{
+ if(ctx.chat?.type!=="private"||!ctx.from)return;
+ try{
+  const link=parseTumblrEntryPayload(payload);
+  const row=(await pool.query("SELECT posting_topic_id,owner_user_id FROM tumblr_entry_links WHERE link_id=$1",[link])).rows[0];
+  if(!row)throw Error("BRIDGE_LINK_INVALID");
+  const topic=await getVerifiedTopic(Number(row.posting_topic_id),"announcement");
+  const group=await targetRepo.getTargetByChatId(topic.chatId);
+  if(!group||group.target_type!=="entry_group"||String(group.owner_user_id)!==String(row.owner_user_id))
+   throw Error("BRIDGE_GROUP_UNVERIFIED");
+  const user=ctx.from.id;
+  if(!ctx.from.username||(await blacklistRepo.getBlacklisted(user))?.status==="blocked"){
+   await startGayBbsAdmission(ctx,"gate_"+group.gate_code);return;
+  }
+  // Real Telegram private update, never a browser-submitted user ID.
+  // This is an entry intent, NOT approval/membership or a reward grant.
+  await pool.query("INSERT INTO tumblr_entry_visits(link_id,tg_user_id) VALUES($1,$2) ON CONFLICT(link_id,tg_user_id) DO NOTHING",[link,user]);
+  if(await eligible(ctx.telegram,topic.chatId,group.target_id,user)){
+   try{await ctx.deleteMessage()}catch{}
+   await ctx.reply("受付を記録しました。参加条件の確認結果が反映されます。");
+  }else{
+   await startGayBbsAdmission(ctx,"gate_"+group.gate_code);
+  }
+ }catch{
+  await ctx.reply("この参加リンクを確認できません。元の案内から開き直してください。");
+ }
+}
+export async function handleTumblrEntryBridge(
+ telegram:Telegram,input:{action:string;destination:string;link_id?:string;after?:string;user_id?:string;operation_key?:string;message_id?:string;text?:string},
+ topicId:number,chatId:number,targetId:number,ownerId:number,
+):Promise<(EntryBridgeOutput&{verified?:boolean;message_id?:string})|null>{
+ if(input.action==="campaign_capabilities")return {verified:true,contract:"tumblr-gate-v1"};
+ if(input.action==="entry_link"||input.action==="entry_events"){
+  const link=input.link_id;
+  if(typeof link!=="string"||!linkPattern.test(link))throw Error("BRIDGE_LINK_INVALID");
+  if(input.action==="entry_link"){
+   const me=await telegram.getMe();
+   const url=tumblrEntryUrl(link,me.username);
+   await pool.query("INSERT INTO tumblr_entry_links(link_id,posting_topic_id,owner_user_id) VALUES($1,$2,$3) ON CONFLICT(link_id) DO NOTHING",[link,topicId,ownerId]);
+   const match=await pool.query("SELECT 1 FROM tumblr_entry_links WHERE link_id=$1 AND posting_topic_id=$2 AND owner_user_id=$3",[link,topicId,ownerId]);
+   if(match.rowCount!==1)throw Error("BRIDGE_LINK_CONFLICT");
+   return {verified:true,public_url:url};
+  }
+  const after=input.after;
+  if(typeof after!=="string"||!/^(0|[1-9][0-9]{0,17})$/.test(after))throw Error("BRIDGE_CURSOR_INVALID");
+  const match=await pool.query("SELECT 1 FROM tumblr_entry_links WHERE link_id=$1 AND posting_topic_id=$2 AND owner_user_id=$3",[link,topicId,ownerId]);
+  if(match.rowCount!==1)throw Error("BRIDGE_LINK_CONFLICT");
+  const result=await pool.query("SELECT event_seq::text,tg_user_id::text,EXTRACT(EPOCH FROM created_at)::bigint::text AS opened FROM tumblr_entry_visits WHERE link_id=$1 AND event_seq>$2 ORDER BY event_seq LIMIT 11",[link,after]);
+  return {verified:true,events:result.rows.slice(0,10).map(row=>({seq:row.event_seq,user_id:row.tg_user_id,opened_at:Number(row.opened)})),has_next:result.rows.length>10};
+ }
+ if(input.action!=="winner_dm"&&input.action!=="winner_readback")return null;
+ const user=input.user_id,op=input.operation_key;
+ if(typeof user!=="string"||!recipientPattern.test(user)||typeof op!=="string"||!eventPattern.test(op))throw Error("BRIDGE_DM_INVALID");
+ const args=[op,topicId,ownerId,user];
+ const query="SELECT state,message_id,payload_digest FROM tumblr_dm_deliveries WHERE operation_key=$1 AND posting_topic_id=$2 AND owner_user_id=$3 AND recipient_user_id=$4";
+ if(input.action==="winner_readback"){
+  if(typeof input.message_id!=="string"||!/^[1-9][0-9]{0,15}$/.test(input.message_id))throw Error("BRIDGE_MESSAGE_INVALID");
+  const existing=(await pool.query(query,args)).rows[0];
+  return {verified:existing?.state==="sent"&&String(existing.message_id)===input.message_id};
+ }
+ if(typeof input.text!=="string"||!input.text.trim()||input.text.length>2000)throw Error("BRIDGE_TEXT_INVALID");
+ const digest=createHash("sha256").update(input.text,"utf8").digest("hex");
+ const prior=(await pool.query(query,args)).rows[0];
+ if(prior){
+  if(prior.payload_digest!==digest)throw Error("BRIDGE_DM_CONFLICT");
+  return prior.state==="sent"?{verified:true,message_id:String(prior.message_id)}:{verified:false};
+ }
+ // Reuse actual GATE owner admission, not a caller boolean.
+ if(!await eligible(telegram,chatId,targetId,Number(user)))return {verified:false};
+ const reserved=await pool.query("INSERT INTO tumblr_dm_deliveries(operation_key,posting_topic_id,owner_user_id,recipient_user_id,payload_digest,state) VALUES($1,$2,$3,$4,$5,'sending') ON CONFLICT(operation_key) DO NOTHING RETURNING operation_key",[...args,digest]);
+ if(reserved.rowCount!==1)return {verified:false};
+ try{
+  const sent=await telegram.sendMessage(Number(user),input.text);
+  if(sent.chat.id!==Number(user)||sent.chat.type!=="private"||!Number.isSafeInteger(sent.message_id)||sent.message_id<=0)throw Error("BRIDGE_DM_UNVERIFIED");
+  const updated=await pool.query("UPDATE tumblr_dm_deliveries SET state='sent',message_id=$5,updated_at=NOW() WHERE operation_key=$1 AND posting_topic_id=$2 AND owner_user_id=$3 AND recipient_user_id=$4 AND state='sending'",[...args,sent.message_id]);
+  if(updated.rowCount!==1)throw Error("BRIDGE_DM_UNVERIFIED");
+  return {verified:true,message_id:String(sent.message_id)};
+ }catch{
+  await pool.query("UPDATE tumblr_dm_deliveries SET state='needs_reconcile',updated_at=NOW() WHERE operation_key=$1 AND state='sending'",[op]);
+  return {verified:false};
+ }
+}

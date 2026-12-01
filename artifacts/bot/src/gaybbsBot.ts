@@ -35,6 +35,7 @@ import {handleOnlineGateStart,registerOnlineGateCheckHandler} from "./services/o
 import {pool,configureGaybbsDatabaseWaits} from "./db/index.js";
 import {registerBugReportHandlers,startBugReport,startBugReportDeliveryWorker} from "./bot/bugReportHandlers.js";
 import {startTumblrBridge} from "./services/tumblrBridgeServer.js";
+import { handleTumblrEntryStart } from "./services/tumblrGateEntry.js";
 import {
   BARE_START_POSTING_TEXT,
   bareStartPostingExtra,
@@ -87,6 +88,10 @@ async function main():Promise<void>{
  registerStartlessNavigationHandlers(bot);
  bot.start(async ctx=>{
   if(ctx.chat.type!=="private")return;
+  if(ctx.startPayload?.startsWith("tc_")){
+   await handleTumblrEntryStart(ctx,ctx.startPayload);
+   return;
+  }
   if(ctx.startPayload?.startsWith("p_")){
    try {
     const origin=await activateTopicDmEntry(ctx.from.id,ctx.startPayload,ctx.telegram);

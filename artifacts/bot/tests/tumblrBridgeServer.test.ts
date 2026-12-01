@@ -20,3 +20,12 @@ test("unverified or arbitrary destinations never call existing Telegram",async()
  await assert.rejects(()=>handleTumblrBridge(telegram,
   {action:"publish",destination:"0",operation_key:"x",text:"test"}),/BRIDGE_TARGET_INVALID/);
 });
+
+import {tumblrEntryPayload,parseTumblrEntryPayload,tumblrEntryUrl} from "../src/services/tumblrGateEntry.js";
+test("public entrance binds only opaque link and verified existing Bot identity",()=>{
+ const id="Abcd0123_-Abcd0123_-Abcd";
+ assert.equal(parseTumblrEntryPayload(tumblrEntryPayload(id)),id);
+ assert.equal(tumblrEntryUrl(id,"GayBBS_bot"),"https://t.me/GayBBS_bot?start=tc_"+id);
+ assert.throws(()=>tumblrEntryUrl(id,"other_bot"),/BRIDGE_BOT_IDENTITY/);
+ assert.throws(()=>parseTumblrEntryPayload("tc_123"),/BRIDGE_LINK_INVALID/);
+});

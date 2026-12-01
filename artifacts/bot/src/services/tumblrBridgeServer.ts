@@ -13,18 +13,21 @@ import { getVerifiedTopic } from "./postingDelivery.js";
 import { assertFeatureReleased, publishPost } from "./publishService.js";
 import { escapeProfileHtml } from "./profileCore.js";
 import { pool } from "../db/index.js";
+import { handleTumblrEntryBridge, type EntryBridgeInput, type EntryBridgeOutput } from "./tumblrGateEntry.js";
 
 export type TumblrBridgeInput = {
-  action: "authorize"|"member"|"publish"|"lookup"|"readback";
+  action: "authorize"|"member"|"publish"|"lookup"|"readback"|EntryBridgeInput["action"];
   destination: string;
   user_id?: string;
   operation_key?: string;
   message_id?: string;
   text?: string;
+  link_id?: string;
+  after?: string;
 };
 export type TumblrBridgeOutput = {
   verified?: boolean; authorized?: boolean; message_id?: string;
-};
+} & EntryBridgeOutput;
 
 export async function handleTumblrBridge(
  telegram: Telegram, input: TumblrBridgeInput
@@ -39,6 +42,8 @@ export async function handleTumblrBridge(
  if(!group||group.target_type!=="entry_group"||
     !Number.isSafeInteger(ownerId)||ownerId<=0)
    throw new Error("BRIDGE_GROUP_UNVERIFIED");
+ const entry=await handleTumblrEntryBridge(telegram,input,topicId,topic.chatId,group.target_id,ownerId);
+ if(entry!==null)return entry;
  if(input.action==="authorize"){
    await assertFeatureReleased("announcement");
    return {authorized:true};
