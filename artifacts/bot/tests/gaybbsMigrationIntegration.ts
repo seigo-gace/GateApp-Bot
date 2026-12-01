@@ -12,6 +12,7 @@ import {updateRoomState,changeRoomVisibility} from "../src/services/roomLifecycl
 import {projectNextRoomEvent} from "../src/services/announcementRoomEvents.js";
 import {deliverNextAnnouncementNotification} from "../src/services/announcementNotifications.js";
 import type {Telegram} from "telegraf";
+import {handleTumblrEntryBridge} from "../src/services/tumblrGateEntry.js";
 import {getAuthorizedRoom,listAuthorizedRooms} from "../src/services/roomAccess.js";
 import {createRoom,createAnnouncement,markPostSourcePublished,beginDraft,getDraft} from "../src/services/publicPostRepository.js";
 import {registerPostingHandlers} from "../src/bot/postingHandlers.js";
@@ -118,6 +119,25 @@ try{
    VALUES('announcement',$1,111001,1,$2,'db-room-delivery','sent',87654,
      '[]'::jsonb,'🎬 <b>元の公開ROOM告知</b>・保持する詳細')`,
   [String(linkedId),deliveryTopic.rows[0].topic_id]);
+ // Use only the disposable CI database and synthetic identities.
+ const testLink="GateJoinProof0123456789x";
+ const proofTopic=Number(deliveryTopic.rows[0].topic_id);
+ await pool.query("INSERT INTO tumblr_entry_links(link_id,posting_topic_id,owner_user_id) VALUES($1,$2,111001)",[testLink,proofTopic]);
+ await pool.query("INSERT INTO tumblr_entry_visits(link_id,tg_user_id,initial_membership) VALUES($1,333001,'member'),($1,333002,'unknown'),($1,333003,'not_member')",[testLink]);
+ const gateProofTelegram={} as Telegram; // these cases never call Telegram
+ const readProof=(user:string)=>handleTumblrEntryBridge(gateProofTelegram,
+  {action:"entry_join_status",destination:String(proofTopic),link_id:testLink,user_id:user},
+  proofTopic,-1002373696859,987654,111001);
+ assert.deepEqual(await readProof("333001"),{verified:false,join_status:"existing"});
+ assert.deepEqual(await readProof("333002"),{verified:false,join_status:"unknown"});
+ assert.deepEqual(await readProof("333003"),{verified:false,join_status:"pending"});
+ assert.deepEqual(await readProof("333004"),{verified:false,join_status:"unknown"});
+ await pool.query("INSERT INTO invite_links(target_id,tg_user_id,invite_link,expire_at,used_at) VALUES(987654,333003,'ci-only',NOW()+INTERVAL '1 hour',NOW()-INTERVAL '1 hour')");
+ assert.deepEqual(await readProof("333003"),{verified:false,join_status:"existing"});
+ await pool.query("DELETE FROM invite_links WHERE target_id=987654 AND tg_user_id=333003");
+ await pool.query("DELETE FROM tumblr_entry_visits WHERE link_id=$1",[testLink]);
+ await pool.query("DELETE FROM tumblr_entry_links WHERE link_id=$1",[testLink]);
+ console.log("TUMBLR_GATE_NEW_JOIN_POSTGRES_PROOF=PASS");
  const source=await updateRoomState(111001,roomId,1,"start");
  assert.equal(source.state,"live");
  const consumed=await projectNextRoomEvent();

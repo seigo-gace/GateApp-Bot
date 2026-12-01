@@ -104,7 +104,7 @@ export async function handleTumblrEntryBridge(
   const row=(await pool.query(
    "SELECT v.initial_membership, "+
    "EXISTS(SELECT 1 FROM invite_links i WHERE i.target_id=$4 AND i.tg_user_id=v.tg_user_id AND i.used_at < v.created_at) AS prior, "+
-   "(SELECT FLOOR(EXTRACT(EPOCH FROM MIN(i.used_at)))::bigint::text FROM invite_links i WHERE i.target_id=$4 AND i.tg_user_id=v.tg_user_id AND i.used_at >= v.created_at) AS joined "+
+   "(SELECT FLOOR(EXTRACT(EPOCH FROM MIN(i.used_at) AT TIME ZONE current_setting('TimeZone')))::bigint::text FROM invite_links i WHERE i.target_id=$4 AND i.tg_user_id=v.tg_user_id AND i.used_at >= v.created_at) AS joined "+
    "FROM tumblr_entry_visits v JOIN tumblr_entry_links l ON l.link_id=v.link_id "+
    "WHERE v.link_id=$1 AND l.posting_topic_id=$2 AND l.owner_user_id=$3 AND v.tg_user_id=$5",
    [link,topicId,ownerId,targetId,user])).rows[0];
@@ -129,7 +129,7 @@ export async function handleTumblrEntryBridge(
   if(typeof after!=="string"||!/^(0|[1-9][0-9]{0,17})$/.test(after))throw Error("BRIDGE_CURSOR_INVALID");
   const match=await pool.query("SELECT 1 FROM tumblr_entry_links WHERE link_id=$1 AND posting_topic_id=$2 AND owner_user_id=$3",[link,topicId,ownerId]);
   if(match.rowCount!==1)throw Error("BRIDGE_LINK_CONFLICT");
-  const result=await pool.query("SELECT event_seq::text,tg_user_id::text,EXTRACT(EPOCH FROM created_at)::bigint::text AS opened FROM tumblr_entry_visits WHERE link_id=$1 AND event_seq>$2 ORDER BY event_seq LIMIT 11",[link,after]);
+  const result=await pool.query("SELECT event_seq::text,tg_user_id::text,FLOOR(EXTRACT(EPOCH FROM created_at))::bigint::text AS opened FROM tumblr_entry_visits WHERE link_id=$1 AND event_seq>$2 ORDER BY event_seq LIMIT 11",[link,after]);
   return {verified:true,events:result.rows.slice(0,10).map(row=>({seq:row.event_seq,user_id:row.tg_user_id,opened_at:Number(row.opened)})),has_next:result.rows.length>10};
  }
  if(input.action!=="winner_dm"&&input.action!=="winner_readback")return null;
