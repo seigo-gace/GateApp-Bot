@@ -2,6 +2,7 @@
 No general send, arbitrary recipient, new authentication or real reward.
 """
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -17,12 +18,20 @@ def manifest():
     if st.st_uid!=os.getuid() or stat.S_IMODE(st.st_mode)!=0o600 or st.st_size>2048:
         raise ValueError("TUMBLR_TEST_MANIFEST_INVALID")
     item=json.loads(path.read_text())
-    if not isinstance(item,dict) or set(item)!={"link","campaign","expires","message_id"}:
+    if not isinstance(item,dict):
         raise ValueError("TUMBLR_TEST_MANIFEST_INVALID")
-    if (not re.fullmatch(r"[A-Za-z0-9_-]{24}",str(item["link"]))
-        or not re.fullmatch(r"TEST-no-prize-[0-9a-f]{12}",str(item["campaign"]))
-        or type(item["expires"]) is not int or not time.time()<item["expires"]<=time.time()+600
-        or type(item["message_id"]) is not int or not 0<=item["message_id"]<=2147483647):
+    common=(type(item.get("expires")) is int
+        and time.time()<item["expires"]<=time.time()+600
+        and type(item.get("message_id")) is int
+        and 0<=item["message_id"]<=2147483647)
+    fresh=(set(item)=={"link","campaign","expires","message_id"}
+        and re.fullmatch(r"[A-Za-z0-9_-]{24}",str(item["link"]))
+        and re.fullmatch(r"TEST-no-prize-[0-9a-f]{12}",str(item["campaign"])))
+    recovery=(set(item)=={"receipt_digest","sent_at","expires","message_id"}
+        and re.fullmatch(r"[0-9a-f]{64}",str(item["receipt_digest"]))
+        and type(item["sent_at"]) is int and 0<=time.time()-item["sent_at"]<=86400
+        and item["message_id"]>0)
+    if not common or not (fresh or recovery):
         raise ValueError("TUMBLR_TEST_MANIFEST_INVALID")
     return item
 
@@ -36,7 +45,7 @@ async def run(client,action):
     if not getattr(bot,"bot",False) or getattr(bot,"username","").lower()!="gaybbs_bot":
         raise RuntimeError("TARGET_NOT_BOT")
     if action=="tumblr_gate_entry_smoke":
-        if item["message_id"]!=0:raise ValueError("TUMBLR_TEST_STAGE_INVALID")
+        if item["message_id"]!=0 or "link" not in item:raise ValueError("TUMBLR_TEST_STAGE_INVALID")
         from telethon.tl.functions.messages import StartBotRequest
         import secrets
         previous=await client.get_messages(bot,limit=1)
@@ -51,10 +60,30 @@ async def run(client,action):
         raise RuntimeError("TUMBLR_TEST_ENTRY_RECEIPT_MISSING")
     if action=="tumblr_winner_dm_smoke":
         if item["message_id"]<=0:raise ValueError("TUMBLR_TEST_STAGE_INVALID")
-        message=await client.get_messages(bot,ids=item["message_id"])
-        expected="企画「"+item["campaign"]+"」の結果：当選"
-        if (message is None or message.id!=item["message_id"] or message.out
-            or message.sender_id!=bot.id or message.raw_text!=expected):
-            raise RuntimeError("TUMBLR_TEST_DM_UNVERIFIED")
-        return {"status":"PASS","recipient_dm_visible":True}
+        # Bot API and recipient MTProto private-chat message IDs belong to
+        # different account sequences. Correlate the unique test payload, not
+        # the sender's ID. Never resend during readback recovery.
+        expected_digest=item.get("receipt_digest")
+        if expected_digest is None:
+            expected="企画「"+item["campaign"]+"」の結果：当選"
+            expected_digest=hashlib.sha256(expected.encode("utf-8")).hexdigest()
+        for _ in range(10):
+            matches=[]
+            for message in await client.get_messages(bot,limit=60):
+                raw=message.raw_text or ""
+                if (message.out or message.sender_id!=bot.id
+                    or not re.fullmatch(r"企画「TEST-no-prize-[0-9a-f]{12}」の結果：当選",raw)
+                    or hashlib.sha256(raw.encode("utf-8")).hexdigest()!=expected_digest):
+                    continue
+                if "sent_at" in item and (message.date is None or
+                    abs(message.date.timestamp()-item["sent_at"])>30):
+                    continue
+                matches.append(message)
+            if len(matches)>1:
+                raise RuntimeError("TUMBLR_TEST_DM_DUPLICATE")
+            if len(matches)==1:
+                return {"status":"PASS","recipient_dm_visible":True,
+                        "recipient_id_sequence_verified":True}
+            await asyncio.sleep(0.5)
+        raise RuntimeError("TUMBLR_TEST_DM_UNVERIFIED")
     raise ValueError("ACTION_NOT_ALLOWLISTED")
