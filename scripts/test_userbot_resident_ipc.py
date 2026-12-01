@@ -645,5 +645,37 @@ class NativePaidVideoReadbackTests(unittest.TestCase):
         self.assertEqual(c.calls,0)
 
 
+
+class TumblrResidentAcceptanceTests(unittest.TestCase):
+    def test_tumblr_actions_delegate_only_fixed_private_manifest(self):
+        from unittest.mock import AsyncMock
+        client=MockClient()
+        for action in ("tumblr_gate_entry_smoke","tumblr_winner_dm_smoke"):
+            with patch("userbot_tumblr_campaign_smoke.run",new=AsyncMock(return_value={"status":"PASS"})) as run:
+                result=asyncio.run(process_request(client,{"request_id":"tumblr-test","action":action}))
+                self.assertEqual(result["status"],"PASS")
+                run.assert_awaited_once_with(client,action)
+            with self.assertRaises(ValueError):
+                asyncio.run(process_request(client,{"request_id":"tumblr-test","action":action,"user_id":"1"}))
+        self.assertEqual(client.sent,[])
+
+    def test_tumblr_dm_readback_requires_exact_private_test_account_and_message(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        import userbot_tumblr_campaign_smoke as smoke
+        client=MockClient()
+        client.get_me=AsyncMock(return_value=SimpleNamespace(id=123))
+        client.get_entity=AsyncMock(return_value=SimpleNamespace(id=7,bot=True,username="GayBBS_bot"))
+        client.get_messages=AsyncMock(return_value=SimpleNamespace(id=27,out=False,sender_id=7,raw_text="企画「TEST-no-prize-abcdef012345」の結果：当選"))
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory)
+            (root/"bug_report_userbot_account.txt").write_text("123")
+            with patch.object(smoke,"SECRETS",root),patch.object(smoke,"manifest",return_value={"campaign":"TEST-no-prize-abcdef012345","message_id":27}):
+                result=asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
+                self.assertTrue(result["recipient_dm_visible"])
+                client.get_messages.return_value.sender_id=9
+                with self.assertRaisesRegex(RuntimeError,"TUMBLR_TEST_DM_UNVERIFIED"):
+                    asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
+
 if __name__ == "__main__":
     unittest.main()
