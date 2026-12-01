@@ -29,3 +29,13 @@ test("public entrance binds only opaque link and verified existing Bot identity"
  assert.throws(()=>tumblrEntryUrl(id,"other_bot"),/BRIDGE_BOT_IDENTITY/);
  assert.throws(()=>parseTumblrEntryPayload("tc_123"),/BRIDGE_LINK_INVALID/);
 });
+
+import {tumblrUrlRows} from "../src/services/tumblrBridgeServer.js";
+test("Tumblr URL rows preserve original and CM buttons without accepting callback or invalid URLs",()=>{
+ const a=[[{text:"応募",url:"https://t.me/GayBBS_bot?start=tc_Abcd0123_-Abcd0123_-Abcd"}]];
+ const b=[[{text:"PR / example",url:"https://example.com/"}]];
+ assert.deepEqual(tumblrUrlRows([...a,...b]),[...a,...b]);
+ assert.deepEqual(tumblrUrlRows([]),[]);
+ assert.throws(()=>tumblrUrlRows([[{text:"x",callback_data:"x"}]]),/BRIDGE_BUTTONS_INVALID/);
+ assert.throws(()=>tumblrUrlRows([[{text:"x",url:"https://a:b@example.com/"}]]),/BRIDGE_BUTTONS_INVALID/);
+});
