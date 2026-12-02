@@ -2,16 +2,15 @@
 Fixed harmless fixtures, fixed existing discussion topic; no authentication or session operations.
 """
 import asyncio
-import base64
 import io
 import hashlib
 import os
 import re
 import time
 import tempfile
+import subprocess
 from datetime import datetime, timezone
 from userbot_link_photo_caption_smoke import png
-from userbot_link_video_caption_smoke import VIDEO_BASE64
 
 BOARD = -1002373696859
 TOPIC = 4291
@@ -64,17 +63,22 @@ async def read_screen(client, peer, bot, mid, predicate, attempts=8):
 
 async def notice(client, peer, bot, me, media, checks=None):
     from telethon import types
-    data=io.BytesIO(png() if media=="photo" else base64.b64decode(VIDEO_BASE64))
+    data=io.BytesIO(png() if media=="photo" else b"")
     data.name="spoiler-check.png" if media=="photo" else "spoiler-check.mp4"
     opts={} if media=="photo" else dict(supports_streaming=True, mime_type="video/mp4",
-        attributes=[types.DocumentAttributeVideo(duration=1,w=64,h=64,supports_streaming=True)])
+        attributes=[types.DocumentAttributeVideo(duration=2,w=64,h=64,supports_streaming=True)])
     caption="【検証】スポイラー動作確認"
     if media=="video":
         # A real .mp4 filename lets Telethon classify the synthetic clip as
         # video rather than an arbitrary in-memory document.
         with tempfile.NamedTemporaryFile(suffix=".mp4",prefix="spoiler-video-test-") as clip:
-            clip.write(data.getvalue())
-            clip.flush()
+            # An actual audio track distinguishes native MP4 video from Telegram animation.
+            subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-y",
+                "-f","lavfi","-i","color=c=blue:s=64x64:r=5:d=2",
+                "-f","lavfi","-i","sine=frequency=440:sample_rate=8000:duration=2",
+                "-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","-b:a","16k",
+                "-shortest","-movflags","+faststart",clip.name],check=True,timeout=15,
+                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             sent=await client.send_file(peer,clip.name,reply_to=TOPIC,
                 caption=caption,force_document=False,**opts)
     else:
@@ -83,8 +87,11 @@ async def notice(client, peer, bot, me, media, checks=None):
         raise RuntimeError("FIXTURE_NOT_NATIVE")
     if getattr(sent.media,"spoiler",False):
         raise RuntimeError("FIXTURE_ALREADY_HAS_SPOILER")
-    if media=="video" and checks is not None:
-        checks.append("VIDEO_SENT_NATIVE_WITHOUT_SPOILER")
+    if media=="video":
+        if any(type(a).__name__=="DocumentAttributeAnimated" for a in sent.video.attributes):
+            raise RuntimeError("FIXTURE_CLASSIFIED_AS_ANIMATION")
+        if checks is not None:
+            checks.append("VIDEO_SENT_NATIVE_WITHOUT_SPOILER")
     for _ in range(16):
         recent=await client.get_messages(peer,reply_to=TOPIC,limit=20)
         candidates=[m for m in recent if m.id>sent.id and m.sender_id==bot.id and topic(m)
@@ -177,9 +184,9 @@ async def run(client, action):
                 and (getattr(m,"photo",None) or getattr(m,"document",None))]
             if leftovers:
                 # Recovery is only for the single exact earlier synthetic
-                # test from b102, never a historical sweep or another user.
-                start=datetime(2026,12,2,19,48,0,tzinfo=timezone.utc)
-                end=datetime(2026,12,2,19,51,0,tzinfo=timezone.utc)
+                # test from b107, never a historical sweep or another user.
+                start=datetime(2026,12,2,19,54,0,tzinfo=timezone.utc)
+                end=datetime(2026,12,2,19,58,0,tzinfo=timezone.utc)
                 if len(leftovers)!=1 or not start<=leftovers[0].date<=end or not getattr(leftovers[0],"video",None):
                     return await finish({"status":"FAIL","steps":checks,
                         "error":"PREVIOUS_TEST_INPUT_REMAINS",
@@ -228,7 +235,7 @@ async def run(client, action):
             raise RuntimeError("UNKNOWN_TEST")
         return await finish({"status":"PASS","steps":checks})
     except Exception as exc:
-        safe={"FIXTURE_NOT_NATIVE","FIXTURE_ALREADY_HAS_SPOILER","PRIOR_FIXTURE_CLEANUP_FAILED","AMBIGUOUS_NOTICE","INPUT_DELETE_OR_NOTICE_UNVERIFIED",
+        safe={"FIXTURE_NOT_NATIVE","FIXTURE_CLASSIFIED_AS_ANIMATION","FIXTURE_ALREADY_HAS_SPOILER","PRIOR_FIXTURE_CLEANUP_FAILED","AMBIGUOUS_NOTICE","INPUT_DELETE_OR_NOTICE_UNVERIFIED",
               "EXPIRY_ALREADY_STARTED","EXPIRY_NOT_STARTED","EXPIRY_OBSERVATION_WINDOW_MISSED",
               "PRE_EXPIRY_WINDOW_MISSED","WRONG_EXPIRY","AUTO_DELETE_UNVERIFIED",
               "TOPIC_NOT_VERIFIED","GROUP_NOT_JOINED","IDENTITY"}
