@@ -9,6 +9,7 @@ import os
 import re
 import time
 import tempfile
+from datetime import datetime, timezone
 from userbot_link_photo_caption_smoke import png
 from userbot_link_video_caption_smoke import VIDEO_BASE64
 
@@ -61,7 +62,7 @@ async def read_screen(client, peer, bot, mid, predicate, attempts=8):
         await asyncio.sleep(.5)
     raise RuntimeError("SCREEN_NOT_VERIFIED")
 
-async def notice(client, peer, bot, me, media):
+async def notice(client, peer, bot, me, media, checks=None):
     from telethon import types
     data=io.BytesIO(png() if media=="photo" else base64.b64decode(VIDEO_BASE64))
     data.name="spoiler-check.png" if media=="photo" else "spoiler-check.mp4"
@@ -80,6 +81,10 @@ async def notice(client, peer, bot, me, media):
         sent=await client.send_file(peer,data,reply_to=TOPIC,caption=caption,**opts)
     if not getattr(sent,media,None) or not topic(sent):
         raise RuntimeError("FIXTURE_NOT_NATIVE")
+    if getattr(sent.media,"spoiler",False):
+        raise RuntimeError("FIXTURE_ALREADY_HAS_SPOILER")
+    if media=="video" and checks is not None:
+        checks.append("VIDEO_SENT_NATIVE_WITHOUT_SPOILER")
     for _ in range(16):
         recent=await client.get_messages(peer,reply_to=TOPIC,limit=20)
         candidates=[m for m in recent if m.id>sent.id and m.sender_id==bot.id and topic(m)
@@ -93,6 +98,8 @@ async def notice(client, peer, bot, me, media):
         if len(candidates)==1 and absent(await client.get_messages(peer,ids=sent.id)):
             return candidates[0]
         await asyncio.sleep(.5)
+    if media=="video" and checks is not None:
+        checks.append("VIDEO_INPUT_DELETED_NOTICE_MISSING" if absent(await client.get_messages(peer,ids=sent.id)) else "VIDEO_INPUT_STILL_PRESENT")
     raise RuntimeError("INPUT_DELETE_OR_NOTICE_UNVERIFIED")
 
 async def run(client, action):
@@ -169,11 +176,26 @@ async def run(client, action):
                 and m.raw_text=="【検証】スポイラー動作確認"
                 and (getattr(m,"photo",None) or getattr(m,"document",None))]
             if leftovers:
-                # No second public test while a failed input remains visible.
-                return await finish({"status":"FAIL","steps":checks,
-                    "error":"PREVIOUS_TEST_INPUT_REMAINS",
-                    "previous_native_video":any(bool(getattr(m,"video",None)) for m in leftovers)})
-            n=await notice(client,peer,bot,me,"video")
+                # Recovery is only for the single exact earlier synthetic
+                # test from b102, never a historical sweep or another user.
+                start=datetime(2026,12,2,19,48,0,tzinfo=timezone.utc)
+                end=datetime(2026,12,2,19,51,0,tzinfo=timezone.utc)
+                if len(leftovers)!=1 or not start<=leftovers[0].date<=end or not getattr(leftovers[0],"video",None):
+                    return await finish({"status":"FAIL","steps":checks,
+                        "error":"PREVIOUS_TEST_INPUT_REMAINS",
+                        "previous_native_video":any(bool(getattr(m,"video",None)) for m in leftovers)})
+                old=leftovers[0]
+                doc=old.video
+                attrs={type(a).__name__ for a in getattr(doc,"attributes",[])}
+                checks.extend(["PRIOR_TEST_VIDEO_PRESENT",
+                    "PRIOR_HAS_SPOILER" if getattr(old.media,"spoiler",False) else "PRIOR_NO_SPOILER",
+                    "PRIOR_MP4_MIME" if getattr(doc,"mime_type",None)=="video/mp4" else "PRIOR_OTHER_MIME",
+                    "PRIOR_ANIMATED" if "DocumentAttributeAnimated" in attrs else "PRIOR_NOT_ANIMATED"])
+                await old.delete()
+                if not absent(await client.get_messages(peer,ids=old.id)):
+                    raise RuntimeError("PRIOR_FIXTURE_CLEANUP_FAILED")
+                checks.append("PRIOR_OWN_TEST_CLEANED_NOT_MODERATION")
+            n=await notice(client,peer,bot,me,"video",checks)
             pending=(me.id,n.id,n.date.timestamp())
             checks.extend(["VIDEO_DELETED","WARNING_MENTION_TOPIC","EXPIRY_STARTED"])
         elif action=="spoiler_expiry_observe":
@@ -206,7 +228,7 @@ async def run(client, action):
             raise RuntimeError("UNKNOWN_TEST")
         return await finish({"status":"PASS","steps":checks})
     except Exception as exc:
-        safe={"FIXTURE_NOT_NATIVE","AMBIGUOUS_NOTICE","INPUT_DELETE_OR_NOTICE_UNVERIFIED",
+        safe={"FIXTURE_NOT_NATIVE","FIXTURE_ALREADY_HAS_SPOILER","PRIOR_FIXTURE_CLEANUP_FAILED","AMBIGUOUS_NOTICE","INPUT_DELETE_OR_NOTICE_UNVERIFIED",
               "EXPIRY_ALREADY_STARTED","EXPIRY_NOT_STARTED","EXPIRY_OBSERVATION_WINDOW_MISSED",
               "PRE_EXPIRY_WINDOW_MISSED","WRONG_EXPIRY","AUTO_DELETE_UNVERIFIED",
               "TOPIC_NOT_VERIFIED","GROUP_NOT_JOINED","IDENTITY"}
