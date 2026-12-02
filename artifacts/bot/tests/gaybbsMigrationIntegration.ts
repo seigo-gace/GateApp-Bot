@@ -124,7 +124,13 @@ try{
  const proofTopic=Number(deliveryTopic.rows[0].topic_id);
  await pool.query("INSERT INTO tumblr_entry_links(link_id,posting_topic_id,owner_user_id) VALUES($1,$2,111001)",[testLink,proofTopic]);
  await pool.query("INSERT INTO tumblr_entry_visits(link_id,tg_user_id,initial_membership) VALUES($1,333001,'member'),($1,333002,'unknown'),($1,333003,'not_member')",[testLink]);
- const gateProofTelegram={} as Telegram; // these cases never call Telegram
+ await pool.query("UPDATE tumblr_entry_visits SET tg_username='ExampleMember' WHERE link_id=$1 AND tg_user_id=333001",[testLink]);
+  const gateProofTelegram={} as Telegram; // these cases never call Telegram
+  const visits=await handleTumblrEntryBridge(gateProofTelegram,
+   {action:"entry_events",destination:String(proofTopic),link_id:testLink,after:"0"},
+   proofTopic,-1002373696859,987654,111001);
+  assert.equal(visits?.verified,true);
+  assert.deepEqual(visits?.events?.map(e=>[e.user_id,e.username]),[["333001","ExampleMember"],["333002",null],["333003",null]]);
  const readProof=(user:string)=>handleTumblrEntryBridge(gateProofTelegram,
   {action:"entry_join_status",destination:String(proofTopic),link_id:testLink,user_id:user},
   proofTopic,-1002373696859,987654,111001);

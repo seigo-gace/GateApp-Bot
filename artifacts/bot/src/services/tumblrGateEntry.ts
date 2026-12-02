@@ -23,7 +23,7 @@ export type EntryBridgeInput={
 export type EntryBridgeOutput={
  contract?:string;
  public_url?:string;
- events?:{seq:string;user_id:string;opened_at:number}[];
+ events?:{seq:string;user_id:string;opened_at:number;username:string|null}[];
  has_next?:boolean;
  join_status?:"verified"|"existing"|"pending"|"unknown";
  joined_at?:number;
@@ -59,7 +59,8 @@ export async function handleTumblrEntryStart(ctx:Context,payload:string):Promise
   if(!group||group.target_type!=="entry_group"||String(group.owner_user_id)!==String(row.owner_user_id))
    throw Error("BRIDGE_GROUP_UNVERIFIED");
   const user=ctx.from.id;
-  if(!ctx.from.username||(await blacklistRepo.getBlacklisted(user))?.status==="blocked"){
+  const username=ctx.from.username;
+  if(!username||(await blacklistRepo.getBlacklisted(user))?.status==="blocked"){
    await startGayBbsAdmission(ctx,"gate_"+group.gate_code);return;
   }
   // Real Telegram private update, never a browser-submitted user ID.
@@ -72,7 +73,7 @@ export async function handleTumblrEntryStart(ctx:Context,payload:string):Promise
    await client.query("BEGIN");
    await client.query("SELECT link_id FROM tumblr_entry_links WHERE link_id=$1 FOR UPDATE",[link]);
    // Unknown historic visits stay unknown. The first visit is immutable.
-   await client.query("INSERT INTO tumblr_entry_visits(link_id,tg_user_id,initial_membership) VALUES($1,$2,$3) ON CONFLICT(link_id,tg_user_id) DO NOTHING",[link,user,before]);
+   await client.query("INSERT INTO tumblr_entry_visits(link_id,tg_user_id,initial_membership,tg_username) VALUES($1,$2,$3,$4) ON CONFLICT(link_id,tg_user_id) DO NOTHING",[link,user,before,username]);
    await client.query("COMMIT");
   }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
   if(await eligible(ctx.telegram,topic.chatId,group.target_id,user)){
@@ -129,8 +130,8 @@ export async function handleTumblrEntryBridge(
   if(typeof after!=="string"||!/^(0|[1-9][0-9]{0,17})$/.test(after))throw Error("BRIDGE_CURSOR_INVALID");
   const match=await pool.query("SELECT 1 FROM tumblr_entry_links WHERE link_id=$1 AND posting_topic_id=$2 AND owner_user_id=$3",[link,topicId,ownerId]);
   if(match.rowCount!==1)throw Error("BRIDGE_LINK_CONFLICT");
-  const result=await pool.query("SELECT event_seq::text,tg_user_id::text,FLOOR(EXTRACT(EPOCH FROM created_at))::bigint::text AS opened FROM tumblr_entry_visits WHERE link_id=$1 AND event_seq>$2 ORDER BY event_seq LIMIT 11",[link,after]);
-  return {verified:true,events:result.rows.slice(0,10).map(row=>({seq:row.event_seq,user_id:row.tg_user_id,opened_at:Number(row.opened)})),has_next:result.rows.length>10};
+  const result=await pool.query("SELECT event_seq::text,tg_user_id::text,tg_username,FLOOR(EXTRACT(EPOCH FROM created_at))::bigint::text AS opened FROM tumblr_entry_visits WHERE link_id=$1 AND event_seq>$2 ORDER BY event_seq LIMIT 11",[link,after]);
+  return {verified:true,events:result.rows.slice(0,10).map(row=>({seq:row.event_seq,user_id:row.tg_user_id,opened_at:Number(row.opened),username:row.tg_username??null})),has_next:result.rows.length>10};
  }
  if(input.action!=="winner_dm"&&input.action!=="winner_readback")return null;
  const user=input.user_id,op=input.operation_key;
