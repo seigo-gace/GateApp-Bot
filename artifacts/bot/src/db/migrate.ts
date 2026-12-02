@@ -4,6 +4,13 @@ export async function runMigrations(): Promise<void> {
   const client = await pool.connect();
   try {
     await client.query(`
+      CREATE TABLE IF NOT EXISTS gaybbs_spoiler_notices (
+        chat_id BIGINT NOT NULL CHECK(chat_id IN (-1003847210571,-1002373696859,-1003770334893)),
+        source_key TEXT NOT NULL, owner_user_id BIGINT NOT NULL,
+        sender JSONB NOT NULL, notice_id BIGINT, expires_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY(chat_id,source_key), UNIQUE(chat_id,notice_id)
+      );
+      CREATE INDEX IF NOT EXISTS gaybbs_spoiler_notices_expiry ON gaybbs_spoiler_notices(expires_at);
       CREATE TABLE IF NOT EXISTS gaybbs_bug_reports (
         id BIGSERIAL PRIMARY KEY,
         owner_user_id BIGINT NOT NULL CHECK(owner_user_id > 0),
