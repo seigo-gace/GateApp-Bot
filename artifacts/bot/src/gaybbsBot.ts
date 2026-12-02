@@ -5,6 +5,7 @@ import {installPollingTransport} from "./services/telegramPollingTransport.js";
 import {ActorQueue,boundTelegramCalls} from "./services/runtimeReliability.js";
 import {openGayBbsMessageMutation,installGayBbsMessageMutation} from "./services/telegramMessageMutation.js";
 import { Markup, Telegraf } from "telegraf";
+import {registerSpoilerModeration,startSpoilerNoticeCleanup,isUnspoileredMedia} from "./bot/spoilerModeration.js";
 import { registerProfileHandlers } from "./bot/profileHandlers.js";
 import {registerStartlessNavigationHandlers} from "./bot/startlessNavigationHandlers.js";
 import {registerCompactProfileHandlers,startCompactProfileEditor,returnFromCompactAppearance} from "./bot/profileCompactHandlers.js";
@@ -67,7 +68,7 @@ async function main():Promise<void>{
  bot.use(async(ctx,next)=>{
   boundTelegramCalls(ctx.telegram);
   if(mutation)installGayBbsMessageMutation(ctx.telegram,mutation.mutate,
-   ctx.message&&ctx.chat?.type==="private"?{chatId:ctx.chat.id,messageId:ctx.message.message_id}:undefined);
+   ctx.message&&(ctx.chat?.type==="private"||isUnspoileredMedia(ctx.message))?{chatId:ctx.chat.id,messageId:ctx.message.message_id}:undefined);
   let complete!:()=>void;
   const settled=new Promise<void>(resolve=>{complete=resolve;});
   settling.set(ctx.update.update_id,settled);
@@ -89,6 +90,7 @@ async function main():Promise<void>{
   catch(error){console.error("GAYBBS_UPDATE_FAILED type="+ctx.updateType+" elapsed_ms="+(Date.now()-started));throw error;}
   finally{clearTimeout(slow);settling.delete(ctx.update.update_id);complete();}
  });
+ registerSpoilerModeration(bot);
  registerBugReportHandlers(bot);
  registerStartlessNavigationHandlers(bot);
  bot.start(async ctx=>{
@@ -340,6 +342,7 @@ async function main():Promise<void>{
  });
  let stopWorkers:(()=>Promise<void>)|undefined;
  let stopReports:(()=>Promise<void>)|undefined;
+ let stopSpoiler:(()=>Promise<void>)|undefined;
  let tumblrBridge:ReturnType<typeof startTumblrBridge>=null;
  let stopping=false;
  let monitor:ReturnType<typeof setInterval>|undefined;
@@ -347,7 +350,7 @@ async function main():Promise<void>{
  const stop=(signal:string)=>{
   if(stopping)return;
   stopping=true;
-  void stopReports?.();void stopWorkers?.();
+  void stopReports?.();void stopWorkers?.();void stopSpoiler?.();
   bot.stop(signal);
  };
  process.once("SIGINT",()=>{try{stop("SIGINT");}catch{process.exitCode=1;}});
@@ -360,6 +363,7 @@ async function main():Promise<void>{
    console.log("GAYBBS_BOT_READY bot_id="+me.id);
    stopWorkers=startGayBbsWorkers(bot.telegram);
    stopReports=startBugReportDeliveryWorker(bot.telegram);
+   stopSpoiler=startSpoilerNoticeCleanup(bot.telegram);
    monitor=setInterval(()=>{
     const health=pollingHealth();
     if(Date.now()-health.lastSuccess<180000||Date.now()<health.retryUntil)return;
@@ -375,7 +379,7 @@ async function main():Promise<void>{
   });
  }finally{
   if(monitor)clearInterval(monitor);
-  await Promise.allSettled([stopReports?.(),stopWorkers?.(),maintenance]);
+  await Promise.allSettled([stopReports?.(),stopWorkers?.(),stopSpoiler?.(),maintenance]);
   if(tumblrBridge)await new Promise<void>(resolve=>tumblrBridge!.close(()=>resolve()));
   await closePool();
   await mutation?.close();
