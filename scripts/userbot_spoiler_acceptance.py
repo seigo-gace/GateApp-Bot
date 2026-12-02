@@ -2,15 +2,16 @@
 Fixed harmless fixtures, fixed existing discussion topic; no authentication or session operations.
 """
 import asyncio
+import base64
 import io
 import hashlib
 import os
 import re
 import time
 import tempfile
-import subprocess
 from datetime import datetime, timezone
 from userbot_link_photo_caption_smoke import png
+from userbot_link_video_caption_smoke import VIDEO_BASE64
 
 BOARD = -1002373696859
 TOPIC = 4291
@@ -63,24 +64,19 @@ async def read_screen(client, peer, bot, mid, predicate, attempts=8):
 
 async def notice(client, peer, bot, me, media, checks=None):
     from telethon import types
-    data=io.BytesIO(png() if media=="photo" else b"")
+    data=io.BytesIO(png() if media=="photo" else base64.b64decode(VIDEO_BASE64))
     data.name="spoiler-check.png" if media=="photo" else "spoiler-check.mp4"
     opts={} if media=="photo" else dict(supports_streaming=True, mime_type="video/mp4",
-        attributes=[types.DocumentAttributeVideo(duration=2,w=64,h=64,supports_streaming=True)])
+        attributes=[types.DocumentAttributeVideo(duration=1,w=64,h=64,supports_streaming=True)])
     caption="【検証】スポイラー動作確認"
     if media=="video":
         # A real .mp4 filename lets Telethon classify the synthetic clip as
         # video rather than an arbitrary in-memory document.
         with tempfile.NamedTemporaryFile(suffix=".mp4",prefix="spoiler-video-test-") as clip:
-            # An actual audio track distinguishes native MP4 video from Telegram animation.
-            subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-y",
-                "-f","lavfi","-i","color=c=blue:s=64x64:r=5:d=2",
-                "-f","lavfi","-i","sine=frequency=440:sample_rate=8000:duration=2",
-                "-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","-b:a","16k",
-                "-shortest","-movflags","+faststart",clip.name],check=True,timeout=15,
-                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            clip.write(data.getvalue())
+            clip.flush()
             sent=await client.send_file(peer,clip.name,reply_to=TOPIC,
-                caption=caption,force_document=False,**opts)
+                caption=caption,force_document=False,nosound_video=True,**opts)
     else:
         sent=await client.send_file(peer,data,reply_to=TOPIC,caption=caption,**opts)
     if not getattr(sent,media,None) or not topic(sent):
