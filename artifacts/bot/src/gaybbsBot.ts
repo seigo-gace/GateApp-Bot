@@ -68,7 +68,7 @@ async function main():Promise<void>{
  bot.use(async(ctx,next)=>{
   boundTelegramCalls(ctx.telegram);
   if(mutation)installGayBbsMessageMutation(ctx.telegram,mutation.mutate,
-   ctx.message&&(ctx.chat?.type==="private"||isUnspoileredMedia(ctx.message))?{chatId:ctx.chat.id,messageId:ctx.message.message_id}:undefined);
+   ctx.message&&ctx.chat&&(ctx.chat.type==="private"||isUnspoileredMedia(ctx.message))?{chatId:ctx.chat.id,messageId:ctx.message.message_id}:undefined);
   let complete!:()=>void;
   const settled=new Promise<void>(resolve=>{complete=resolve;});
   settling.set(ctx.update.update_id,settled);

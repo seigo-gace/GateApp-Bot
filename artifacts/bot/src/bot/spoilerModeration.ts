@@ -47,14 +47,13 @@ const missing=(error:unknown)=>/message to delete not found/i.test(error instanc
 async function removeNotice(telegram:Telegram,chatId:number,id:number){
  try{if(await telegram.deleteMessage(chatId,id)!==true)throw Error("SPOILER_DELETE_NOT_CONFIRMED");}
  catch(e){if(!missing(e))throw e;}
- await pool.query("DELETE FROM gaybbs_spoiler_notices WHERE chat_id=$1 AND notice_id=$2",[chatId,id]);
+ await pool.query("UPDATE gaybbs_spoiler_notices SET notice_id=NULL WHERE chat_id=$1 AND notice_id=$2",[chatId,id]);
 }
 export function registerSpoilerModeration(bot:Telegraf){
  bot.use(async(ctx,next)=>{
   const m=ctx.message as Incoming|undefined;
   if(!isUnspoileredMedia(m))return next();
-  // Only new user media; stale polling backlog is not retroactive moderation.
-  if(Date.now()-m.date*1000>5*60_000)return next();
+  // Only received message updates, never enumerate or sweep historical posts.
   const groupKey=m.media_group_id?"album:"+m.media_group_id:"message:"+m.message_id;
   const thread=m.message_thread_id??null;
   const deleted=await ctx.telegram.deleteMessage(m.chat.id,m.message_id);
