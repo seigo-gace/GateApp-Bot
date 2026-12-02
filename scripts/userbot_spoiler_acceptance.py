@@ -4,6 +4,9 @@ Fixed harmless fixtures, fixed existing discussion topic; no authentication or s
 import asyncio
 import base64
 import io
+import hashlib
+import os
+import re
 import time
 from userbot_link_photo_caption_smoke import png
 from userbot_link_video_caption_smoke import VIDEO_BASE64
@@ -13,6 +16,7 @@ TOPIC = 4291
 DEVICES = ("iphone", "ipad", "android", "web_a", "web_k", "desktop")
 LABELS = ("iPhone", "iPad", "Android", "Telegram Web A", "Telegram Web K", "Telegram デスクトップ")
 pending = None
+_ACCOUNT_SALT = os.urandom(32)
 
 def objects(value):
     if isinstance(value, dict):
@@ -70,7 +74,7 @@ async def notice(client, peer, bot, me, media):
         candidates=[m for m in recent if m.id>sent.id and m.sender_id==bot.id and topic(m)
             and "📖 設定方法" in keys(m) and "削除" in keys(m)
             and 0 <= (m.date-sent.date).total_seconds() <= 20
-            and ((me.username and "@"+me.username in text(m)) or any(
+            and ((me.username and re.search(r"(?<![A-Za-z0-9_])@"+re.escape(me.username)+r"(?![A-Za-z0-9_])",text(m),re.IGNORECASE)) or any(
                 d.get("user_id")==me.id for d in objects(body(m))
                 if "Mention" in d.get("_","")))]
         if len(candidates)>1:
@@ -85,8 +89,15 @@ async def run(client, action):
     global pending
     checks=[]
     stage="context"
+    fingerprint=None
+    async def finish(payload):
+        after=await client.get_me()
+        if not await client.is_user_authorized() or after.id!=me.id:
+            return {"status":"FAIL","steps":checks,"error":"SPOILER_ACCOUNT_CHANGED_OR_UNAUTHORIZED"}
+        return {**payload,"account_fingerprint":fingerprint}
     try:
         me=await client.get_me()
+        fingerprint=hashlib.sha256(_ACCOUNT_SALT+str(me.id).encode()).hexdigest()[:16]
         bot=await client.get_entity("GayBBS_bot")
         if not bot.bot or me.bot:
             raise RuntimeError("IDENTITY")
@@ -150,7 +161,7 @@ async def run(client, action):
             _,mid,created=pending
             remaining=created+180-time.time()
             if remaining>75:
-                return {"status":"PENDING","remaining_seconds":int(remaining)}
+                return await finish({"status":"PENDING","remaining_seconds":int(remaining)})
             if remaining<3:
                 raise RuntimeError("EXPIRY_OBSERVATION_WINDOW_MISSED")
             if remaining>5:
@@ -166,11 +177,11 @@ async def run(client, action):
                     if not 180<=elapsed<=187:
                         raise RuntimeError("WRONG_EXPIRY")
                     checks.append("AUTO_DELETE")
-                    return {"status":"PASS","steps":checks,"elapsed_seconds":round(elapsed,2)}
+                    return await finish({"status":"PASS","steps":checks,"elapsed_seconds":round(elapsed,2)})
                 await asyncio.sleep(.5)
             raise RuntimeError("AUTO_DELETE_UNVERIFIED")
         else:
             raise RuntimeError("UNKNOWN_TEST")
-        return {"status":"PASS","steps":checks}
+        return await finish({"status":"PASS","steps":checks})
     except Exception as exc:
-        return {"status":"FAIL","steps":checks,"error":"SPOILER_"+stage.upper()+"_"+type(exc).__name__}
+        return {"status":"FAIL","steps":checks,"error":"SPOILER_"+stage.upper()+"_"+type(exc).__name__,"account_fingerprint":fingerprint}
