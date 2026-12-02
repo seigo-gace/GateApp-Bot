@@ -6,6 +6,12 @@ import {ActorQueue,boundTelegramCalls} from "./services/runtimeReliability.js";
 import {openGayBbsMessageMutation,installGayBbsMessageMutation} from "./services/telegramMessageMutation.js";
 import { Markup, Telegraf } from "telegraf";
 import {registerSpoilerModeration,startSpoilerNoticeCleanup,isUnspoileredMedia} from "./bot/spoilerModeration.js";
+import iphoneGuide from "../assets/spoiler-guides/spoiler_ui_v3_01_iPhone.png";
+import ipadGuide from "../assets/spoiler-guides/spoiler_ui_v3_02_iPad.png";
+import androidGuide from "../assets/spoiler-guides/spoiler_ui_v3_03_Android.png";
+import web_aGuide from "../assets/spoiler-guides/spoiler_ui_v3_04_Web_A.png";
+import web_kGuide from "../assets/spoiler-guides/spoiler_ui_v3_05_Web_K.png";
+import desktopGuide from "../assets/spoiler-guides/spoiler_ui_v3_06_Desktop.png";
 import { registerProfileHandlers } from "./bot/profileHandlers.js";
 import {registerStartlessNavigationHandlers} from "./bot/startlessNavigationHandlers.js";
 import {registerCompactProfileHandlers,startCompactProfileEditor,returnFromCompactAppearance} from "./bot/profileCompactHandlers.js";
@@ -90,7 +96,14 @@ async function main():Promise<void>{
   catch(error){console.error("GAYBBS_UPDATE_FAILED type="+ctx.updateType+" elapsed_ms="+(Date.now()-started));throw error;}
   finally{clearTimeout(slow);settling.delete(ctx.update.update_id);complete();}
  });
- registerSpoilerModeration(bot);
+ registerSpoilerModeration(bot,{
+  iphone:Buffer.from(iphoneGuide,"base64"),
+  ipad:Buffer.from(ipadGuide,"base64"),
+  android:Buffer.from(androidGuide,"base64"),
+  web_a:Buffer.from(web_aGuide,"base64"),
+  web_k:Buffer.from(web_kGuide,"base64"),
+  desktop:Buffer.from(desktopGuide,"base64"),
+ });
  registerBugReportHandlers(bot);
  registerStartlessNavigationHandlers(bot);
  bot.start(async ctx=>{
