@@ -47,7 +47,7 @@ async def invoke(action: str, chat_id: int | None = None, message_id: int | None
             raise ValueError("ROOM_READ_TARGET_ONLY_FOR_READBACK")
         writer.write((json.dumps(request) + "\n").encode())
         await writer.drain()
-        reply = await asyncio.wait_for(reader.readline(), 110 if action in {"room_public_post_smoke", "bug_report_delivery_smoke", "link_registration_smoke", "link_rich_flow_smoke", "link_photo_caption_smoke"} or action == "topic_entry_audit" else 40)
+        reply = await asyncio.wait_for(reader.readline(), 110 if action in {"room_public_post_smoke", "bug_report_delivery_smoke", "link_registration_smoke", "link_rich_flow_smoke", "link_photo_caption_smoke", "spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"} or action == "topic_entry_audit" else 40)
         result = json.loads(reply)
         if result.get("request_id") not in {request_id, None}:
             raise RuntimeError("USERBOT_IPC_REQUEST_ID_MISMATCH")
@@ -74,6 +74,10 @@ def main() -> int:
                 raise ValueError("PROFILE_TOPIC_IDS_INVALID")
             topic_ids = [int(v) for v in parts]
         result = asyncio.run(invoke(args.action, args.chat_id, args.message_id, topic_ids, args.code, args.page))
+        if args.action in {"spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"}:
+            evidence = {k: v for k, v in result.items() if k in {"status", "steps", "error", "remaining_seconds", "elapsed_seconds"}}
+            print("USERBOT_SPOILER_EVIDENCE=" + json.dumps(evidence, ensure_ascii=True, separators=(",", ":")))
+            return 0 if result.get("status") == "PASS" else 3 if result.get("status") == "PENDING" else 1
         if result.get("status") != "PASS":
             print("USERBOT_TEST_RESULT=FAIL")
             print("USERBOT_TEST_ERROR=" + re.sub(r"[^A-Z0-9_]", "_", str(result.get("error", "CONTRACT_MISMATCH")).upper())[:128])

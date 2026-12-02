@@ -1,0 +1,176 @@
+"""Bounded acceptance check for the adopted spoiler UI on the existing resident client.
+Fixed harmless fixtures, fixed existing discussion topic; no authentication or session operations.
+"""
+import asyncio
+import base64
+import io
+import time
+from userbot_link_photo_caption_smoke import png
+from userbot_link_video_caption_smoke import VIDEO_BASE64
+
+BOARD = -1002373696859
+TOPIC = 4291
+DEVICES = ("iphone", "ipad", "android", "web_a", "web_k", "desktop")
+LABELS = ("iPhone", "iPad", "Android", "Telegram Web A", "Telegram Web K", "Telegram デスクトップ")
+pending = None
+
+def objects(value):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from objects(child)
+    elif isinstance(value, (tuple, list)):
+        for child in value:
+            yield from objects(child)
+
+def body(msg):
+    return {k:v for k,v in msg.to_dict().items() if k != "reply_markup"}
+
+def text(msg):
+    return " ".join([msg.raw_text or ""] + [v for d in objects(body(msg))
+                     for k,v in d.items() if k != "_" and isinstance(v,str)])
+
+def has_link(msg, device):
+    target = ("spoiler:"+device).encode()
+    return any(v == target or v == target.decode()
+               for d in objects(body(msg)) for v in d.values())
+
+def photos(msg):
+    return {d["id"] for d in objects(body(msg)) if d.get("_")=="Photo" and "id" in d}
+
+def topic(msg):
+    r = getattr(msg,"reply_to",None)
+    return TOPIC in (getattr(r,"reply_to_msg_id",None),getattr(r,"reply_to_top_id",None))
+
+def keys(msg):
+    return {b.text:b for row in (msg.buttons or []) for b in row}
+
+def absent(msg):
+    return msg is None or type(msg).__name__ == "MessageEmpty"
+
+async def read_screen(client, peer, bot, mid, predicate, attempts=8):
+    for _ in range(attempts):
+        msg = await client.get_messages(peer, ids=mid)
+        if not absent(msg) and msg.id==mid and msg.sender_id==bot.id and topic(msg) and predicate(msg):
+            return msg
+        await asyncio.sleep(.5)
+    raise RuntimeError("SCREEN_NOT_VERIFIED")
+
+async def notice(client, peer, bot, me, media):
+    from telethon import types
+    data=io.BytesIO(png() if media=="photo" else base64.b64decode(VIDEO_BASE64))
+    data.name="spoiler-check.png" if media=="photo" else "spoiler-check.mp4"
+    opts={} if media=="photo" else dict(supports_streaming=True, mime_type="video/mp4",
+        attributes=[types.DocumentAttributeVideo(duration=1,w=64,h=64,supports_streaming=True)])
+    sent=await client.send_file(peer,data,reply_to=TOPIC,caption="【検証】スポイラー動作確認",**opts)
+    if not getattr(sent,media,None) or not topic(sent):
+        raise RuntimeError("FIXTURE_NOT_NATIVE")
+    for _ in range(16):
+        recent=await client.get_messages(peer,reply_to=TOPIC,limit=20)
+        candidates=[m for m in recent if m.id>sent.id and m.sender_id==bot.id and topic(m)
+            and "📖 設定方法" in keys(m) and "削除" in keys(m)
+            and 0 <= (m.date-sent.date).total_seconds() <= 20
+            and ((me.username and "@"+me.username in text(m)) or any(
+                d.get("user_id")==me.id for d in objects(body(m))
+                if "Mention" in d.get("_","")))]
+        if len(candidates)>1:
+            raise RuntimeError("AMBIGUOUS_NOTICE")
+        if len(candidates)==1 and absent(await client.get_messages(peer,ids=sent.id)):
+            return candidates[0]
+        await asyncio.sleep(.5)
+    raise RuntimeError("INPUT_DELETE_OR_NOTICE_UNVERIFIED")
+
+async def run(client, action):
+    from telethon import functions
+    global pending
+    checks=[]
+    stage="context"
+    try:
+        me=await client.get_me()
+        bot=await client.get_entity("GayBBS_bot")
+        if not bot.bot or me.bot:
+            raise RuntimeError("IDENTITY")
+        peer=next((d.entity for d in await client.get_dialogs(limit=500) if d.id==BOARD),None)
+        if peer is None:
+            raise RuntimeError("GROUP_NOT_JOINED")
+        forum=await client(functions.messages.GetForumTopicsRequest(peer=peer,q="雑談",
+            offset_date=0,offset_id=0,offset_topic=0,limit=100))
+        if len([t for t in forum.topics if t.id==TOPIC and "雑談" in t.title
+                and not getattr(t,"closed",False)])!=1:
+            raise RuntimeError("TOPIC_NOT_VERIFIED")
+        if action=="spoiler_ui_acceptance":
+            stage="photo"
+            n=await notice(client,peer,bot,me,"photo")
+            mid=n.id
+            checks.extend(["PHOTO_DELETED","WARNING_MENTION_TOPIC"])
+            stage="settings"
+            await keys(n)["📖 設定方法"].click()
+            n=await read_screen(client,peer,bot,mid,lambda m:"戻る" in keys(m))
+            checks.append("SETTINGS")
+            used=set()
+            for device,label in zip(DEVICES,LABELS):
+                stage=device
+                if not has_link(n,device):
+                    raise RuntimeError("RICH_LINK_NOT_VISIBLE")
+                await client(functions.messages.GetBotCallbackAnswerRequest(
+                    peer=peer,msg_id=mid,data=("spoiler:"+device).encode()))
+                n=await read_screen(client,peer,bot,mid,
+                    lambda m:label+"｜ネタバレ（スポイラー）の設定方法" in text(m))
+                image=photos(n)
+                if len(image)!=1 or used.intersection(image):
+                    raise RuntimeError("DEVICE_IMAGE_NOT_VERIFIED")
+                used.update(image)
+                checks.append("SWITCH_"+device)
+            stage="back"
+            await keys(n)["戻る"].click()
+            n=await read_screen(client,peer,bot,mid,lambda m:"下記から選択" in text(m))
+            await keys(n)["戻る"].click()
+            n=await read_screen(client,peer,bot,mid,lambda m:"📖 設定方法" in keys(m))
+            checks.append("BACK")
+            stage="manual_delete"
+            await keys(n)["削除"].click()
+            for _ in range(10):
+                if absent(await client.get_messages(peer,ids=mid)):
+                    checks.append("MANUAL_DELETE")
+                    break
+                await asyncio.sleep(.5)
+            else:
+                raise RuntimeError("MANUAL_DELETE_UNVERIFIED")
+        elif action=="spoiler_expiry_begin":
+            stage="video"
+            if pending is not None:
+                raise RuntimeError("EXPIRY_ALREADY_STARTED")
+            n=await notice(client,peer,bot,me,"video")
+            pending=(me.id,n.id,n.date.timestamp())
+            checks.extend(["VIDEO_DELETED","WARNING_MENTION_TOPIC","EXPIRY_STARTED"])
+        elif action=="spoiler_expiry_observe":
+            stage="expiry"
+            if pending is None or pending[0]!=me.id:
+                raise RuntimeError("EXPIRY_NOT_STARTED")
+            _,mid,created=pending
+            remaining=created+180-time.time()
+            if remaining>75:
+                return {"status":"PENDING","remaining_seconds":int(remaining)}
+            if remaining<3:
+                raise RuntimeError("EXPIRY_OBSERVATION_WINDOW_MISSED")
+            if remaining>5:
+                await asyncio.sleep(remaining-5)
+            await read_screen(client,peer,bot,mid,lambda m:True,attempts=1)
+            if time.time()>=created+180:
+                raise RuntimeError("PRE_EXPIRY_WINDOW_MISSED")
+            checks.append("PRESENT_BEFORE_180")
+            while time.time()<=created+187:
+                if absent(await client.get_messages(peer,ids=mid)):
+                    elapsed=time.time()-created
+                    pending=None
+                    if not 180<=elapsed<=187:
+                        raise RuntimeError("WRONG_EXPIRY")
+                    checks.append("AUTO_DELETE")
+                    return {"status":"PASS","steps":checks,"elapsed_seconds":round(elapsed,2)}
+                await asyncio.sleep(.5)
+            raise RuntimeError("AUTO_DELETE_UNVERIFIED")
+        else:
+            raise RuntimeError("UNKNOWN_TEST")
+        return {"status":"PASS","steps":checks}
+    except Exception as exc:
+        return {"status":"FAIL","steps":checks,"error":"SPOILER_"+stage.upper()+"_"+type(exc).__name__}
