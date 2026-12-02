@@ -75,7 +75,7 @@ def main() -> int:
             topic_ids = [int(v) for v in parts]
         result = asyncio.run(invoke(args.action, args.chat_id, args.message_id, topic_ids, args.code, args.page))
         if args.action in {"spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"}:
-            evidence = {k: v for k, v in result.items() if k in {"status", "steps", "error", "remaining_seconds", "elapsed_seconds", "account_fingerprint"}}
+            evidence = {k: v for k, v in result.items() if k in {"status", "steps", "error", "remaining_seconds", "elapsed_seconds", "account_fingerprint", "previous_native_video"}}
             print("USERBOT_SPOILER_EVIDENCE=" + json.dumps(evidence, ensure_ascii=True, separators=(",", ":")))
             return 0 if result.get("status") == "PASS" else 3 if result.get("status") == "PENDING" else 1
         if result.get("status") != "PASS":

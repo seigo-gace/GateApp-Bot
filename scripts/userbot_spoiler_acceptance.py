@@ -8,6 +8,7 @@ import hashlib
 import os
 import re
 import time
+import tempfile
 from userbot_link_photo_caption_smoke import png
 from userbot_link_video_caption_smoke import VIDEO_BASE64
 
@@ -66,7 +67,17 @@ async def notice(client, peer, bot, me, media):
     data.name="spoiler-check.png" if media=="photo" else "spoiler-check.mp4"
     opts={} if media=="photo" else dict(supports_streaming=True, mime_type="video/mp4",
         attributes=[types.DocumentAttributeVideo(duration=1,w=64,h=64,supports_streaming=True)])
-    sent=await client.send_file(peer,data,reply_to=TOPIC,caption="【検証】スポイラー動作確認",**opts)
+    caption="【検証】スポイラー動作確認"
+    if media=="video":
+        # A real .mp4 filename lets Telethon classify the synthetic clip as
+        # video rather than an arbitrary in-memory document.
+        with tempfile.NamedTemporaryFile(suffix=".mp4",prefix="spoiler-video-test-") as clip:
+            clip.write(data.getvalue())
+            clip.flush()
+            sent=await client.send_file(peer,clip.name,reply_to=TOPIC,
+                caption=caption,force_document=False,**opts)
+    else:
+        sent=await client.send_file(peer,data,reply_to=TOPIC,caption=caption,**opts)
     if not getattr(sent,media,None) or not topic(sent):
         raise RuntimeError("FIXTURE_NOT_NATIVE")
     for _ in range(16):
@@ -151,6 +162,17 @@ async def run(client, action):
             stage="video"
             if pending is not None:
                 raise RuntimeError("EXPIRY_ALREADY_STARTED")
+            # Inspect only this account's uniquely marked test fixtures in
+            # the fixed topic, never delete or reuse another user's message.
+            existing=await client.get_messages(peer,reply_to=TOPIC,limit=30)
+            leftovers=[m for m in existing if m.sender_id==me.id and topic(m)
+                and m.raw_text=="【検証】スポイラー動作確認"
+                and (getattr(m,"photo",None) or getattr(m,"document",None))]
+            if leftovers:
+                # No second public test while a failed input remains visible.
+                return await finish({"status":"FAIL","steps":checks,
+                    "error":"PREVIOUS_TEST_INPUT_REMAINS",
+                    "previous_native_video":any(bool(getattr(m,"video",None)) for m in leftovers)})
             n=await notice(client,peer,bot,me,"video")
             pending=(me.id,n.id,n.date.timestamp())
             checks.extend(["VIDEO_DELETED","WARNING_MENTION_TOPIC","EXPIRY_STARTED"])
@@ -184,4 +206,9 @@ async def run(client, action):
             raise RuntimeError("UNKNOWN_TEST")
         return await finish({"status":"PASS","steps":checks})
     except Exception as exc:
-        return {"status":"FAIL","steps":checks,"error":"SPOILER_"+stage.upper()+"_"+type(exc).__name__,"account_fingerprint":fingerprint}
+        safe={"FIXTURE_NOT_NATIVE","AMBIGUOUS_NOTICE","INPUT_DELETE_OR_NOTICE_UNVERIFIED",
+              "EXPIRY_ALREADY_STARTED","EXPIRY_NOT_STARTED","EXPIRY_OBSERVATION_WINDOW_MISSED",
+              "PRE_EXPIRY_WINDOW_MISSED","WRONG_EXPIRY","AUTO_DELETE_UNVERIFIED",
+              "TOPIC_NOT_VERIFIED","GROUP_NOT_JOINED","IDENTITY"}
+        reason=str(exc) if str(exc) in safe else type(exc).__name__
+        return {"status":"FAIL","steps":checks,"error":"SPOILER_"+stage.upper()+"_"+reason,"account_fingerprint":fingerprint}
