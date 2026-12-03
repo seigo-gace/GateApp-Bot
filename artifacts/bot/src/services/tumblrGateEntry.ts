@@ -116,7 +116,7 @@ export async function handleTumblrEntryBridge(
   if(typeof link!=="string"||!linkPattern.test(link)||typeof user!=="string"||!recipientPattern.test(user))throw Error("BRIDGE_JOIN_INVALID");
   const row=(await pool.query(
    "SELECT v.initial_membership, "+
-   "EXISTS(SELECT 1 FROM invite_links i JOIN targets t ON t.target_id=i.target_id WHERE t.owner_user_id=$3 AND t.target_type='entry_group' AND t.chat_id=ANY($6::bigint[]) AND i.tg_user_id=v.tg_user_id AND i.used_at < v.created_at) AS prior, "+
+   "EXISTS(SELECT 1 FROM invite_links i WHERE i.tg_user_id=v.tg_user_id AND i.used_at < v.created_at AND (i.target_id=$4 OR EXISTS(SELECT 1 FROM targets t WHERE t.target_id=i.target_id AND t.owner_user_id=$3 AND t.target_type='entry_group' AND t.chat_id=ANY($6::bigint[])))) AS prior, "+
    "(SELECT FLOOR(EXTRACT(EPOCH FROM MIN(i.used_at) AT TIME ZONE current_setting('TimeZone')))::bigint::text FROM invite_links i WHERE i.target_id=$4 AND i.tg_user_id=v.tg_user_id AND i.used_at >= v.created_at) AS joined "+
    "FROM tumblr_entry_visits v JOIN tumblr_entry_links l ON l.link_id=v.link_id "+
    "WHERE v.link_id=$1 AND l.posting_topic_id=$2 AND l.owner_user_id=$3 AND v.tg_user_id=$5",
