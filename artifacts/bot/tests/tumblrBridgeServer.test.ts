@@ -49,3 +49,14 @@ test("new admission needs a pre-entry nonmember observation and later GATE recei
  assert.equal(newJoinState("not_member",false,"1800000000",false),"pending");
  assert.equal(newJoinState("not_member",false,"1800000000",true),"verified");
 });
+
+import {communityInitialMembership,campaignStatusUrl} from "../src/services/tumblrGateEntry.js";
+test("community new-member proof excludes members of any existing board and unknown observations",()=>{
+ assert.equal(communityInitialMembership(["not_member","member","unknown"]),"member");
+ assert.equal(communityInitialMembership(["not_member","not_member","unknown"]),"unknown");
+ assert.equal(communityInitialMembership(["not_member","not_member","not_member"]),"not_member");
+ assert.equal(communityInitialMembership(["not_member"]),"unknown");
+ const link="Abcd0123_-Abcd0123_-Abcd";
+ assert.equal(campaignStatusUrl(link),"https://tumblr.hentaigay.org/participate?link="+link);
+ assert.throws(()=>campaignStatusUrl("https://example.com/"),/BRIDGE_LINK_INVALID/);
+});
