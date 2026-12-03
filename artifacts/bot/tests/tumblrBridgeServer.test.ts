@@ -21,7 +21,10 @@ test("unverified or arbitrary destinations never call existing Telegram",async()
   {action:"publish",destination:"0",operation_key:"x",text:"test"}),/BRIDGE_TARGET_INVALID/);
 });
 
-import {tumblrEntryPayload,parseTumblrEntryPayload,tumblrEntryUrl} from "../src/services/tumblrGateEntry.js";
+import {tumblrEntryPayload,parseTumblrEntryPayload,tumblrEntryUrl,recordTumblrEntryVisit} from "../src/services/tumblrGateEntry.js";
+test("invalid Telegram update identity is rejected before any DB write",async()=>{
+ await assert.rejects(()=>recordTumblrEntryVisit("Abcd0123_-Abcd0123_-Abcd",1,"member","Example",-1),/BRIDGE_UPDATE_INVALID/);
+});
 test("public entrance binds only opaque link and verified existing Bot identity",()=>{
  const id="Abcd0123_-Abcd0123_-Abcd";
  assert.equal(parseTumblrEntryPayload(tumblrEntryPayload(id)),id);

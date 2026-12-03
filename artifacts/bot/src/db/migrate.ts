@@ -345,6 +345,19 @@ export async function runMigrations(): Promise<void> {
       ALTER TABLE tumblr_entry_visits ADD COLUMN IF NOT EXISTS initial_membership TEXT NOT NULL DEFAULT 'unknown' CHECK(initial_membership IN ('member','not_member','unknown'));
       ALTER TABLE tumblr_entry_visits ADD COLUMN IF NOT EXISTS tg_username TEXT;
       CREATE INDEX IF NOT EXISTS tumblr_entry_visit_cursor ON tumblr_entry_visits(link_id,event_seq);
+      ALTER TABLE tumblr_entry_visits ADD COLUMN IF NOT EXISTS first_update_id BIGINT;
+      -- Reopen requests are transport events only, never replacement join proof.
+      CREATE TABLE IF NOT EXISTS tumblr_entry_revisits (
+        event_seq BIGINT PRIMARY KEY DEFAULT nextval('tumblr_entry_visits_event_seq_seq'),
+        link_id TEXT NOT NULL,
+        tg_user_id BIGINT NOT NULL,
+        update_id BIGINT NOT NULL CHECK(update_id>=0),
+        tg_username TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        FOREIGN KEY(link_id,tg_user_id) REFERENCES tumblr_entry_visits(link_id,tg_user_id),
+        UNIQUE(link_id,tg_user_id,update_id)
+      );
+      CREATE INDEX IF NOT EXISTS tumblr_entry_revisit_cursor ON tumblr_entry_revisits(link_id,event_seq);
       CREATE TABLE IF NOT EXISTS tumblr_dm_deliveries (
         operation_key TEXT PRIMARY KEY CHECK(operation_key ~ '^[0-9a-f]{64}$'),
         posting_topic_id BIGINT NOT NULL REFERENCES posting_topics(topic_id),

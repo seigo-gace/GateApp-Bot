@@ -22,6 +22,7 @@ export type TumblrBridgeInput = {
   text?: string;
   link_id?: string;
   after?: string;
+  include_revisits?: boolean;
   buttons?: unknown;
   cm_buttons?: unknown;
 };

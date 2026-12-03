@@ -16,6 +16,7 @@ export type EntryBridgeInput={
  destination:string;
  link_id?:string;
  after?:string;
+ include_revisits?:boolean;
  user_id?:string;
  operation_key?:string;
  message_id?:string;
@@ -26,7 +27,7 @@ export type EntryBridgeOutput={
  account_link?:boolean;
  campaign_status?:boolean;
  public_url?:string;
- events?:{seq:string;user_id:string;opened_at:number;username:string|null}[];
+ events?:{seq:string;user_id:string;opened_at:number;username:string|null;revisit?:true}[];
  has_next?:boolean;
  join_status?:"verified"|"existing"|"pending"|"unknown";
  joined_at?:number;
@@ -59,6 +60,21 @@ export function campaignStatusUrl(link:string):string{
  if(!linkPattern.test(link))throw Error("BRIDGE_LINK_INVALID");
  return "https://tumblr.hentaigay.org/participate?link="+link;
 }
+/** The same private update cannot create a second visit. Original membership
+ * and time are immutable; an explicit later reopen is a separate event. */
+export async function recordTumblrEntryVisit(link:string,user:number,before:string,username:string,updateId:number):Promise<void>{
+ if(!Number.isSafeInteger(updateId)||updateId<0)throw Error("BRIDGE_UPDATE_INVALID");
+ const client=await pool.connect();
+ try{
+  await client.query("BEGIN");
+  await client.query("SELECT link_id FROM tumblr_entry_links WHERE link_id=$1 FOR UPDATE",[link]);
+  const initial=await client.query("INSERT INTO tumblr_entry_visits(link_id,tg_user_id,initial_membership,tg_username,first_update_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT(link_id,tg_user_id) DO NOTHING RETURNING event_seq",[link,user,before,username,updateId]);
+  if(initial.rowCount===0){
+   await client.query("INSERT INTO tumblr_entry_revisits(link_id,tg_user_id,update_id,tg_username) SELECT link_id,tg_user_id,$3,$4 FROM tumblr_entry_visits WHERE link_id=$1 AND tg_user_id=$2 AND first_update_id IS DISTINCT FROM $3 ON CONFLICT(link_id,tg_user_id,update_id) DO NOTHING",[link,user,updateId,username]);
+  }
+  await client.query("COMMIT");
+ }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
+}
 export async function handleTumblrEntryStart(ctx:Context,payload:string):Promise<void>{
  if(ctx.chat?.type!=="private"||!ctx.from)return;
  try{
@@ -80,14 +96,7 @@ export async function handleTumblrEntryStart(ctx:Context,payload:string):Promise
   // cannot skip a later-committing lower sequence.
   const beforeTarget=await onlineMembership(ctx.telegram,topic.chatId,user);
   const before=beforeTarget==="member"?"member":communityInitialMembership([beforeTarget,...await Promise.all(ADMISSION_BOARD_CHAT_IDS.filter(id=>id!==topic.chatId).map(id=>onlineMembership(ctx.telegram,id,user)))]);
-  const client=await pool.connect();
-  try{
-   await client.query("BEGIN");
-   await client.query("SELECT link_id FROM tumblr_entry_links WHERE link_id=$1 FOR UPDATE",[link]);
-   // Unknown historic visits stay unknown. The first visit is immutable.
-   await client.query("INSERT INTO tumblr_entry_visits(link_id,tg_user_id,initial_membership,tg_username) VALUES($1,$2,$3,$4) ON CONFLICT(link_id,tg_user_id) DO NOTHING",[link,user,before,username]);
-   await client.query("COMMIT");
-  }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
+  await recordTumblrEntryVisit(link,user,before,username,ctx.update.update_id);
   if(await eligible(ctx.telegram,topic.chatId,group.target_id,user)){
    try{await ctx.deleteMessage()}catch{}
    await ctx.reply("受付を記録しました。参加条件の確認結果が反映されます。");
@@ -107,7 +116,7 @@ export function newJoinState(initial:unknown,prior:unknown,joined:unknown,curren
  return "verified";
 }
 export async function handleTumblrEntryBridge(
- telegram:Telegram,input:{action:string;destination:string;link_id?:string;after?:string;user_id?:string;operation_key?:string;message_id?:string;text?:string},
+ telegram:Telegram,input:{action:string;destination:string;link_id?:string;after?:string;include_revisits?:boolean;user_id?:string;operation_key?:string;message_id?:string;text?:string},
  topicId:number,chatId:number,targetId:number,ownerId:number,
 ):Promise<(EntryBridgeOutput&{verified?:boolean;message_id?:string})|null>{
  if(input.action==="campaign_capabilities")return {verified:true,contract:"tumblr-gate-v1",account_link:true,campaign_status:true};
@@ -142,8 +151,11 @@ export async function handleTumblrEntryBridge(
   if(typeof after!=="string"||!/^(0|[1-9][0-9]{0,17})$/.test(after))throw Error("BRIDGE_CURSOR_INVALID");
   const match=await pool.query("SELECT 1 FROM tumblr_entry_links WHERE link_id=$1 AND posting_topic_id=$2 AND owner_user_id=$3",[link,topicId,ownerId]);
   if(match.rowCount!==1)throw Error("BRIDGE_LINK_CONFLICT");
-  const result=await pool.query("SELECT event_seq::text,tg_user_id::text,tg_username,FLOOR(EXTRACT(EPOCH FROM created_at))::bigint::text AS opened FROM tumblr_entry_visits WHERE link_id=$1 AND event_seq>$2 ORDER BY event_seq LIMIT 11",[link,after]);
-  return {verified:true,events:result.rows.slice(0,10).map(row=>({seq:row.event_seq,user_id:row.tg_user_id,opened_at:Number(row.opened),username:row.tg_username??null})),has_next:result.rows.length>10};
+  if(input.include_revisits!==undefined&&typeof input.include_revisits!=="boolean")throw Error("BRIDGE_REVISITS_INVALID");
+  const base="SELECT event_seq,tg_user_id,tg_username,created_at,false AS revisit FROM tumblr_entry_visits WHERE link_id=$1 AND event_seq>$2";
+  const extra=" UNION ALL SELECT event_seq,tg_user_id,tg_username,created_at,true AS revisit FROM tumblr_entry_revisits WHERE link_id=$1 AND event_seq>$2";
+  const result=await pool.query("SELECT event_seq::text,tg_user_id::text,tg_username,FLOOR(EXTRACT(EPOCH FROM created_at))::bigint::text AS opened,revisit FROM ("+base+(input.include_revisits===true?extra:"")+") v ORDER BY v.event_seq LIMIT 11",[link,after]);
+  return {verified:true,events:result.rows.slice(0,10).map(row=>({seq:row.event_seq,user_id:row.tg_user_id,opened_at:Number(row.opened),username:row.tg_username??null,...(row.revisit?{revisit:true as const}:{})})),has_next:result.rows.length>10};
  }
  if(input.action!=="winner_dm"&&input.action!=="winner_readback"&&input.action!=="campaign_link_dm"&&input.action!=="campaign_status_dm")return null;
  const user=input.user_id,op=input.operation_key;

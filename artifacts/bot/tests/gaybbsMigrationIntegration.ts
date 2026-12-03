@@ -12,7 +12,7 @@ import {updateRoomState,changeRoomVisibility} from "../src/services/roomLifecycl
 import {projectNextRoomEvent} from "../src/services/announcementRoomEvents.js";
 import {deliverNextAnnouncementNotification} from "../src/services/announcementNotifications.js";
 import type {Telegram} from "telegraf";
-import {handleTumblrEntryBridge} from "../src/services/tumblrGateEntry.js";
+import {handleTumblrEntryBridge,recordTumblrEntryVisit} from "../src/services/tumblrGateEntry.js";
 import {getAuthorizedRoom,listAuthorizedRooms} from "../src/services/roomAccess.js";
 import {createRoom,createAnnouncement,markPostSourcePublished,beginDraft,getDraft} from "../src/services/publicPostRepository.js";
 import {registerPostingHandlers} from "../src/bot/postingHandlers.js";
@@ -141,6 +141,21 @@ try{
  await pool.query("INSERT INTO invite_links(target_id,tg_user_id,invite_link,expire_at,used_at) VALUES(987654,333003,'ci-only',NOW()+INTERVAL '1 hour',NOW()-INTERVAL '1 hour')");
  assert.deepEqual(await readProof("333003"),{verified:false,join_status:"existing"});
  await pool.query("DELETE FROM invite_links WHERE target_id=987654 AND tg_user_id=333003");
+ await recordTumblrEntryVisit(testLink,333005,"not_member","FirstName",100);
+ await recordTumblrEntryVisit(testLink,333005,"member","Changed",100);
+ await recordTumblrEntryVisit(testLink,333005,"member","Changed",101);
+ await recordTumblrEntryVisit(testLink,333005,"member","Changed",101);
+ const replay=await handleTumblrEntryBridge(gateProofTelegram,
+  {action:"entry_events",destination:String(proofTopic),link_id:testLink,after:"0",include_revisits:true},
+  proofTopic,-1002373696859,987654,111001);
+ assert.deepEqual(replay?.events?.filter(e=>e.user_id==="333005").map(e=>[e.username,e.revisit??false]),[["FirstName",false],["Changed",true]]);
+ const first=(await pool.query("SELECT initial_membership,tg_username FROM tumblr_entry_visits WHERE link_id=$1 AND tg_user_id=333005",[testLink])).rows[0];
+ assert.deepEqual(first,{initial_membership:"not_member",tg_username:"FirstName"});
+ const original=await handleTumblrEntryBridge(gateProofTelegram,
+  {action:"entry_events",destination:String(proofTopic),link_id:testLink,after:"0"},
+  proofTopic,-1002373696859,987654,111001);
+ assert.equal(original?.events?.filter(e=>e.user_id==="333005").length,1);
+ await pool.query("DELETE FROM tumblr_entry_revisits WHERE link_id=$1",[testLink]);
  await pool.query("DELETE FROM tumblr_entry_visits WHERE link_id=$1",[testLink]);
  await pool.query("DELETE FROM tumblr_entry_links WHERE link_id=$1",[testLink]);
  console.log("TUMBLR_GATE_NEW_JOIN_POSTGRES_PROOF=PASS");
