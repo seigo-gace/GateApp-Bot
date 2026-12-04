@@ -68,10 +68,26 @@ export async function purgeDisposableAnnouncements(limit=20):Promise<number>{
   await client.query(
    "DELETE FROM announcement_room_dispatches WHERE announcement_id=ANY($1::bigint[])",
    [ids]);
+  // Keep deletion receipts, not the private source or historical body.
+  await client.query(
+   `UPDATE posting_deliveries d SET owner_delete_kind='notice',
+      owner_delete_expected_count=CASE
+        WHEN jsonb_typeof(d.telegram_message_ids)='array' THEN jsonb_array_length(d.telegram_message_ids)
+        WHEN jsonb_typeof(a.conditions->'media')='array' THEN
+          CASE WHEN jsonb_array_length(a.conditions->'media')=0 THEN 1
+               WHEN jsonb_array_length(a.conditions->'media')=1 AND
+                    a.conditions->'media'->0->>'kind' IN ('photo','video') THEN NULL
+               ELSE 1+jsonb_array_length(a.conditions->'media') END
+        ELSE NULL END,
+      rendered_text=NULL,inline_buttons=NULL,updated_at=NOW()
+    FROM announcement_posts a
+    WHERE d.source_type='announcement' AND d.source_id=a.announcement_id::text
+      AND a.announcement_id=ANY($1::bigint[]) AND d.owner_user_id=a.owner_user_id
+      AND a.kind IN ('announcement','preview') AND d.status='archived'`,[ids]);
   await client.query(
    `DELETE FROM posting_deliveries
-      WHERE source_type='announcement' AND source_id=ANY($1::text[])`,
-   [ids.map(String)]);
+      WHERE source_type='announcement' AND source_id=ANY($1::text[])
+        AND owner_delete_kind IS DISTINCT FROM 'notice'`,[ids.map(String)]);
   // The source editor is only an input buffer. Remove completed drafts only;
   // active drafts must not be deleted because another announcement ends.
   await client.query(

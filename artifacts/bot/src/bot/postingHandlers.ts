@@ -27,7 +27,7 @@ import {roomPublicButtons} from "../services/roomPublicButtons.js";
 import {makeApplicationLink,makeNoticeApplicationLink} from "../services/applicationLinks.js";
 import {updateRoomState,updateRoomDetails} from "../services/roomLifecycle.js";
 import {reconcileRoomPublicCard} from "../services/roomPublicSync.js";
-import {loadRoomPublication,roomPublicationEditor,deletePublishedRoom,recoverFullySentRoom,mayResumeRoomPublication,ensureImmediatePublishedRoomLive} from "../services/roomPublishedEditor.js";
+import {loadRoomPublication,roomPublicationEditor,deletePublishedRoom,loadRoomDeletionTarget,terminalRoomDeletionKeyboard,recoverFullySentRoom,mayResumeRoomPublication,ensureImmediatePublishedRoomLive} from "../services/roomPublishedEditor.js";
 import {showWizardScreen,removeUserWizardInput,wizardEditFailureKind,type WizardKeyboard} from "../services/dmWizardScreen.js";
 import {editMessageToDmPostingMenu} from "../services/dmPostingMenuRestore.js";
 import {showRecruitmentPublished,inputInstructions,showRecruitmentDestinationStep} from "./recruitmentHandlers.js";
@@ -1273,19 +1273,29 @@ export function registerPostingHandlers(bot:Telegraf):void{
   if(!privateDM(ctx))return;
   const sourceId=Number(ctx.match[1]);
   try{
-   const pub=await loadRoomPublication(ctx.from.id,sourceId);
-   if(["finished","cancelled"].includes(pub.status)){
-    await ctx.answerCbQuery("終了済みです");return;
-   }
+   const target=await loadRoomDeletionTarget(ctx.from.id,sourceId);
    await ctx.answerCbQuery();
+   if(target.terminal){
+    await ctx.editMessageReplyMarkup({inline_keyboard:[
+     [Markup.button.callback("🗑 削除する","room:published:deleteconfirm:"+sourceId+":"+target.revision)],
+     [Markup.button.callback("↩ 戻る","room:published:deleteback:"+sourceId)]
+    ]});return;
+   }
    await ctx.editMessageText("🗑 この募集+Roomを削除しますか？\n"+
     "元トピックとビデオチャットトピックの両方が対象です。",
     Markup.inlineKeyboard([
      [Markup.button.callback("🗑 削除する",
-       `room:published:deleteconfirm:${sourceId}:${pub.roomRevision}`)],
+       `room:published:deleteconfirm:${sourceId}:${target.revision}`)],
      [Markup.button.callback("↩ 戻る",`room:published:manage:${sourceId}`)]
     ]));
   }catch{await ctx.answerCbQuery("ROOMの投稿を確認できません");}
+ });
+ bot.action(/^room:published:deleteback:(\d+)$/,async ctx=>{
+  if(!privateDM(ctx))return;
+  const sourceId=Number(ctx.match[1]),target=await loadRoomDeletionTarget(ctx.from.id,sourceId);
+  if(!target.terminal){await ctx.answerCbQuery("ROOMの状態が変更されています");return;}
+  await ctx.answerCbQuery();
+  await ctx.editMessageReplyMarkup(terminalRoomDeletionKeyboard(sourceId,target.destinations).reply_markup);
  });
  bot.action(/^room:published:manage:(\d+)$/,async ctx=>{
   if(!privateDM(ctx))return;

@@ -46,7 +46,7 @@ async def wait_for_screen(client: Any, bot: Any, original_id: int | None,
     raise RuntimeError(code)
 
 
-async def run(client: Any) -> dict[str, Any]:
+async def _run(client: Any) -> dict[str, Any]:
     """No public post; verify /start → Room draft → preview → input deletion → cancel."""
     bot = await client.get_entity(BOT)
     if not bot.bot:
@@ -110,6 +110,22 @@ async def run(client: Any) -> dict[str, Any]:
             )
             steps.append("cancel_menu_restored")
     return {"status": "PASS", "action": "room_private_smoke", "steps": steps}
+
+
+async def run(client: Any) -> dict[str, Any]:
+    # Keep the existing resident request correlation even on test failures.
+    try:
+        return await _run(client)
+    except Exception as exc:
+        safe = {
+            "ROOM_TEST_TARGET_NOT_BOT", "ROOM_NEW_START_MENU_NOT_FOUND",
+            "ROOM_METHOD_PICKER_NOT_FOUND", "ROOM_INPUT_GUIDE_NOT_FOUND",
+            "ROOM_INPUT_PREVIEW_NOT_UPDATED", "ROOM_INPUT_MESSAGE_NOT_DELETED",
+            "ROOM_CANCEL_BUTTON_NOT_FOUND", "ROOM_CANCEL_MENU_NOT_RESTORED",
+        }
+        code = str(exc)
+        return {"status": "FAIL", "action": "room_private_smoke",
+                "error": code if code in safe else "ROOM_PRIVATE_TEST_UNCLASSIFIED"}
 
 
 def main() -> int:
