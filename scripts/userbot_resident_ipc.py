@@ -508,6 +508,10 @@ async def serve_resident(client: Any, stop: asyncio.Event) -> None:
                 "USERBOT_REPORT_E2E_INCOMPLETE", "USERBOT_BUG_REPORT_STALE_MENU_REMAINS",
                 "HELP_BURST_MENU_INVALID", "HELP_BURST_CALLBACK_FAILED",
                 "HELP_BURST_SCREEN_DUPLICATED", "HELP_BURST_SCREEN_MISSING",
+                "TUMBLR_TEST_MANIFEST_MISSING", "TUMBLR_TEST_MANIFEST_INVALID",
+                "TUMBLR_TEST_ACCOUNT_MISMATCH", "TUMBLR_TEST_STAGE_INVALID",
+                "TUMBLR_TEST_ENTRY_RECEIPT_MISSING", "TUMBLR_TEST_DM_DUPLICATE",
+                "TUMBLR_TEST_DM_UNVERIFIED",
             }
             code = str(exc) if str(exc) in safe_codes else "INTERNAL"
             response = {"status": "FAIL", "error": code}

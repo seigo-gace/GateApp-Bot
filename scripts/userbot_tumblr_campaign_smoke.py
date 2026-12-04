@@ -28,8 +28,8 @@ def manifest():
     fresh_fields={"link","campaign","expires","message_id"}
     if notification:
         fresh_fields.add("notification_only")
-        if item["message_id"]>0:
-            fresh_fields.add("receipt_digest")
+    if item["message_id"]>0 and (notification or "receipt_digest" in item):
+        fresh_fields.add("receipt_digest")
     fresh=(set(item)==fresh_fields
         and re.fullmatch(r"[A-Za-z0-9_-]{24}",str(item["link"]))
         and re.fullmatch(r"TEST-no-prize-[0-9a-f]{12}",str(item["campaign"])))
@@ -37,7 +37,7 @@ def manifest():
         and re.fullmatch(r"[0-9a-f]{64}",str(item["receipt_digest"]))
         and type(item["sent_at"]) is int and 0<=time.time()-item["sent_at"]<=86400
         and item["message_id"]>0)
-    if notification and item.get("message_id",0)>0 and not re.fullmatch(r"[0-9a-f]{64}",str(item.get("receipt_digest",""))):
+    if (notification or "receipt_digest" in item) and item.get("message_id",0)>0 and not re.fullmatch(r"[0-9a-f]{64}",str(item.get("receipt_digest",""))):
         raise ValueError("TUMBLR_TEST_MANIFEST_INVALID")
     if not common or not (fresh or recovery):
         raise ValueError("TUMBLR_TEST_MANIFEST_INVALID")
@@ -81,6 +81,9 @@ async def run(client,action):
             # Exact fixed neutral notice for the manifest-bound no-prize test.
             prefix="企画「"+item["campaign"]+"」の抽選結果を確認できます。\nTumblrで本人認証して結果をご確認ください。\n"
             pattern=re.escape(prefix)+r"https://tumblr\.hentaigay\.org/participate\?link=[A-Za-z0-9_-]{24}"
+        elif item.get("receipt_digest") and "campaign" in item:
+            prefix="企画「"+item["campaign"]+"」の結果：当選\n賞品：検証専用・賞品なし\n受取フォーム："
+            pattern=re.escape(prefix)+r"https://tumblr\.hentaigay\.org/participate/claim\?ticket=[A-Za-z0-9_-]{43}"
         else:
             pattern=r"企画「TEST-no-prize-[0-9a-f]{12}」の結果：当選"
         for _ in range(10):
