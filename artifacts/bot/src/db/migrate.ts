@@ -335,6 +335,7 @@ export async function runMigrations(): Promise<void> {
         owner_user_id BIGINT NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE tumblr_entry_links ADD COLUMN IF NOT EXISTS notification_only BOOLEAN NOT NULL DEFAULT FALSE;
       CREATE TABLE IF NOT EXISTS tumblr_entry_visits (
         event_seq BIGSERIAL PRIMARY KEY,
         link_id TEXT NOT NULL REFERENCES tumblr_entry_links(link_id),

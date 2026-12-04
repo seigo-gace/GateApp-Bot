@@ -63,3 +63,12 @@ test("community new-member proof excludes members of any existing board and unkn
  assert.equal(campaignStatusUrl(link),"https://tumblr.hentaigay.org/participate?link="+link);
  assert.throws(()=>campaignStatusUrl("https://example.com/"),/BRIDGE_LINK_INVALID/);
 });
+
+import {handleTumblrEntryBridge} from "../src/services/tumblrGateEntry.js";
+test("notification-only capability is explicit and does not call Telegram",async()=>{
+ const result=await handleTumblrEntryBridge({} as Telegram,{action:"campaign_capabilities",destination:"100"},100,1,1,1);
+ assert.equal(result?.notification_contact,true);
+});
+test("notification links reject malformed tokens before database or Telegram",async()=>{
+ await assert.rejects(()=>handleTumblrEntryBridge({} as Telegram,{action:"notification_link",destination:"100",link_id:"invalid"},100,1,1,1),/BRIDGE_LINK_INVALID/);
+});
