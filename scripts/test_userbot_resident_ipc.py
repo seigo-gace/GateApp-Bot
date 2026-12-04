@@ -683,6 +683,28 @@ class TumblrResidentAcceptanceTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError,"TUMBLR_TEST_DM_DUPLICATE"):
                     asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
 
+    def test_full_winner_readback_requires_exact_bound_claim_payload(self):
+        import hashlib
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        import userbot_tumblr_campaign_smoke as smoke
+        title="TEST-no-prize-abcdef012345"
+        raw=f"企画「{title}」の結果：当選\n賞品：検証専用・賞品なし\n受取フォーム：https://tumblr.hentaigay.org/participate/claim?ticket="+("a"*43)
+        item={"campaign":title,"message_id":27,"receipt_digest":hashlib.sha256(raw.encode()).hexdigest()}
+        client=SimpleNamespace(get_me=AsyncMock(return_value=SimpleNamespace(id=123)),get_entity=AsyncMock(return_value=SimpleNamespace(id=7,bot=True,username="GayBBS_bot")),get_messages=AsyncMock(return_value=[SimpleNamespace(id=90,out=False,sender_id=7,raw_text=raw)]))
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory)
+            (root/"bug_report_userbot_account.txt").write_text("123")
+            with patch.object(smoke,"SECRETS",root),patch.object(smoke,"manifest",return_value=item),patch.object(smoke.asyncio,"sleep",new=AsyncMock()):
+                self.assertTrue(asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))["recipient_dm_visible"])
+                client.get_messages.return_value[0].raw_text=raw[:-1]+"b"
+                with self.assertRaisesRegex(RuntimeError,"TUMBLR_TEST_DM_UNVERIFIED"):
+                    asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
+                client.get_messages.return_value[0].raw_text=raw
+                client.get_messages.return_value.append(SimpleNamespace(id=91,out=False,sender_id=7,raw_text=raw))
+                with self.assertRaisesRegex(RuntimeError,"TUMBLR_TEST_DM_DUPLICATE"):
+                    asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
+
     def test_notification_only_readback_requires_neutral_exact_payload(self):
         import hashlib
         from types import SimpleNamespace
