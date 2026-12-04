@@ -7,24 +7,48 @@ import { existsSync, readFileSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 import type { Telegram } from "telegraf";
 import * as targetRepo from "../repositories/targetRepo.js";
-import { onlineMembership } from "./onlineGateAccess.js";
-import { commonGayBbsApproval } from "../modules/gaybbsApproval/handlers.js";
 import { getVerifiedTopic } from "./postingDelivery.js";
 import { assertFeatureReleased, publishPost } from "./publishService.js";
 import { escapeProfileHtml } from "./profileCore.js";
 import { pool } from "../db/index.js";
+import { eligible, handleTumblrEntryBridge, type EntryBridgeInput, type EntryBridgeOutput } from "./tumblrGateEntry.js";
 
 export type TumblrBridgeInput = {
-  action: "authorize"|"member"|"publish"|"lookup"|"readback";
+  action: "authorize"|"member"|"publish"|"lookup"|"readback"|EntryBridgeInput["action"];
   destination: string;
   user_id?: string;
   operation_key?: string;
   message_id?: string;
   text?: string;
+  link_id?: string;
+  after?: string;
+  include_revisits?: boolean;
+  buttons?: unknown;
+  cm_buttons?: unknown;
 };
 export type TumblrBridgeOutput = {
   verified?: boolean; authorized?: boolean; message_id?: string;
-};
+  inline_keyboard?: {text:string;url:string}[][];
+} & EntryBridgeOutput;
+
+/** Only URL rows belong to this owner contract; never accept callback/copy actions. */
+export function tumblrUrlRows(value:unknown):{text:string;url:string}[][]{
+ if(!Array.isArray(value)||value.length>50)throw Error("BRIDGE_BUTTONS_INVALID");
+ let count=0;
+ return value.map(row=>{
+  if(!Array.isArray(row)||row.length<1||row.length>8)throw Error("BRIDGE_BUTTONS_INVALID");
+  return row.map((button:unknown)=>{
+   if(!button||typeof button!=="object"||Array.isArray(button))throw Error("BRIDGE_BUTTONS_INVALID");
+   const b=button as Record<string,unknown>;
+   if(Object.keys(b).length!==2||typeof b.text!=="string"||!b.text.trim()||b.text.length>64||
+      typeof b.url!=="string"||b.url.length>2048||/\s/.test(b.url)||++count>50)throw Error("BRIDGE_BUTTONS_INVALID");
+   let url:URL;
+   try{url=new URL(b.url);}catch{throw Error("BRIDGE_BUTTONS_INVALID");}
+   if(url.protocol!=="https:"||!url.hostname||url.username||url.password)throw Error("BRIDGE_BUTTONS_INVALID");
+   return {text:b.text,url:b.url};
+  });
+ });
+}
 
 export async function handleTumblrBridge(
  telegram: Telegram, input: TumblrBridgeInput
@@ -39,6 +63,8 @@ export async function handleTumblrBridge(
  if(!group||group.target_type!=="entry_group"||
     !Number.isSafeInteger(ownerId)||ownerId<=0)
    throw new Error("BRIDGE_GROUP_UNVERIFIED");
+ const entry=await handleTumblrEntryBridge(telegram,input,topicId,topic.chatId,group.target_id,ownerId);
+ if(entry!==null)return entry;
  if(input.action==="authorize"){
    await assertFeatureReleased("announcement");
    return {authorized:true};
@@ -46,19 +72,17 @@ export async function handleTumblrBridge(
  if(input.action==="member"){
    const user=Number(input.user_id);
    if(!Number.isSafeInteger(user)||user<=0)throw new Error("BRIDGE_MEMBER_INVALID");
-   const member=await onlineMembership(telegram,topic.chatId,user);
-   if(member!=="member")return {verified:false};
-   const approved=await commonGayBbsApproval(telegram,user,group.target_id);
-   return {verified:approved===true};
+   return {verified:await eligible(telegram,topic.chatId,group.target_id,user)};
  }
  // Existing MPB ledger is authoritative; readback does not repost.
  if(input.action==="readback"){
    if(!input.message_id || !/^[1-9][0-9]{0,15}$/.test(input.message_id))
      throw new Error("BRIDGE_MESSAGE_INVALID");
-   const r=await pool.query<{status:string;telegram_message_id:string|null}>(
-    "SELECT status,telegram_message_id FROM posting_deliveries WHERE telegram_message_id=$1 AND owner_user_id=$2 AND posting_topic_id=$3 AND source_type='announcement' AND status='sent'",
+   const r=await pool.query<{status:string;telegram_message_id:string|null;inline_buttons:unknown}>(
+    "SELECT status,telegram_message_id,inline_buttons FROM posting_deliveries WHERE telegram_message_id=$1 AND owner_user_id=$2 AND posting_topic_id=$3 AND source_type='announcement' AND status='sent'",
     [input.message_id,ownerId,topicId]);
-   return {verified:r.rows.length===1};
+   if(r.rows.length!==1||r.rows[0].inline_buttons===null)return {verified:false};
+   return {verified:true,inline_keyboard:tumblrUrlRows(r.rows[0].inline_buttons)};
  }
  const op=input.operation_key;
  if(typeof op!=="string"||! /^[a-zA-Z0-9_-]{1,80}$/.test(op))
@@ -76,10 +100,11 @@ export async function handleTumblrBridge(
  if(input.action==="publish"){
    if(typeof input.text!=="string"||!input.text.trim()||input.text.length>3500)
      throw new Error("BRIDGE_TEXT_INVALID");
+   const buttons=tumblrUrlRows([...tumblrUrlRows(input.buttons??[]),...tumblrUrlRows(input.cm_buttons??[])]);
    const result=await publishPost(telegram,{
      sourceType:"announcement",destinationPurpose:"announcement",
      sourceId:op,ownerId,revision:1,topicId,text:escapeProfileHtml(input.text),
-     approved:true,
+     buttons,approved:true,
    });
    return {verified:true,message_id:String(result.messageId)};
  }

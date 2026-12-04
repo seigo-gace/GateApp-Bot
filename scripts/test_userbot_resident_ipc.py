@@ -645,5 +645,62 @@ class NativePaidVideoReadbackTests(unittest.TestCase):
         self.assertEqual(c.calls,0)
 
 
+
+class TumblrResidentAcceptanceTests(unittest.TestCase):
+    def test_tumblr_actions_delegate_only_fixed_private_manifest(self):
+        from unittest.mock import AsyncMock
+        client=MockClient()
+        for action in ("tumblr_gate_entry_smoke","tumblr_winner_dm_smoke"):
+            with patch("userbot_tumblr_campaign_smoke.run",new=AsyncMock(return_value={"status":"PASS"})) as run:
+                result=asyncio.run(process_request(client,{"request_id":"tumblr-test","action":action}))
+                self.assertEqual(result["status"],"PASS")
+                run.assert_awaited_once_with(client,action)
+            with self.assertRaises(ValueError):
+                asyncio.run(process_request(client,{"request_id":"tumblr-test","action":action,"user_id":"1"}))
+        self.assertEqual(client.sent,[])
+
+    def test_tumblr_dm_readback_requires_exact_private_test_account_and_message(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        import userbot_tumblr_campaign_smoke as smoke
+        client=MockClient()
+        client.get_me=AsyncMock(return_value=SimpleNamespace(id=123))
+        client.get_entity=AsyncMock(return_value=SimpleNamespace(id=7,bot=True,username="GayBBS_bot"))
+        client.get_messages=AsyncMock(return_value=[SimpleNamespace(id=92,out=False,sender_id=7,raw_text="企画「TEST-no-prize-abcdef012345」の結果：当選")])
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory)
+            (root/"bug_report_userbot_account.txt").write_text("123")
+            with patch.object(smoke,"SECRETS",root),patch.object(smoke,"manifest",return_value={"campaign":"TEST-no-prize-abcdef012345","message_id":27}):
+                result=asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
+                self.assertTrue(result["recipient_dm_visible"])
+                client.get_messages.assert_awaited_with(client.get_entity.return_value,limit=60)
+                client.get_messages.return_value[0].sender_id=9
+                with patch.object(smoke.asyncio,"sleep",new=AsyncMock()):
+                    with self.assertRaisesRegex(RuntimeError,"TUMBLR_TEST_DM_UNVERIFIED"):
+                        asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
+                client.get_messages.return_value[0].sender_id=7
+                client.get_messages.return_value.append(SimpleNamespace(id=93,out=False,sender_id=7,raw_text="企画「TEST-no-prize-abcdef012345」の結果：当選"))
+                with self.assertRaisesRegex(RuntimeError,"TUMBLR_TEST_DM_DUPLICATE"):
+                    asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
+
+    def test_notification_only_readback_requires_neutral_exact_payload(self):
+        import hashlib
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        import userbot_tumblr_campaign_smoke as smoke
+        import pathlib, tempfile
+        title="TEST-no-prize-abcdef012345"
+        raw=f"企画「{title}」の抽選結果を確認できます。\nTumblrで本人認証して結果をご確認ください。\nhttps://tumblr.hentaigay.org/participate?link="+("a"*24)
+        item={"campaign":title,"message_id":27,"notification_only":True,"receipt_digest":hashlib.sha256(raw.encode()).hexdigest()}
+        client=SimpleNamespace(get_me=AsyncMock(return_value=SimpleNamespace(id=123)),get_entity=AsyncMock(return_value=SimpleNamespace(id=7,bot=True,username="GayBBS_bot")),get_messages=AsyncMock(return_value=[SimpleNamespace(id=90,out=False,sender_id=7,raw_text=raw)]))
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory)
+            (root/"bug_report_userbot_account.txt").write_text("123")
+            with patch.object(smoke,"SECRETS",root),patch.object(smoke,"manifest",return_value=item),patch.object(smoke.asyncio,"sleep",new=AsyncMock()):
+                self.assertTrue(asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))["recipient_dm_visible"])
+                client.get_messages.return_value[0].raw_text=raw.replace("抽選結果を確認できます。","当選しました。")
+                with self.assertRaisesRegex(RuntimeError,"TUMBLR_TEST_DM_UNVERIFIED"):
+                    asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
+
 if __name__ == "__main__":
     unittest.main()

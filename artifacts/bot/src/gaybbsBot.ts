@@ -5,6 +5,13 @@ import {installPollingTransport} from "./services/telegramPollingTransport.js";
 import {ActorQueue,boundTelegramCalls} from "./services/runtimeReliability.js";
 import {openGayBbsMessageMutation,installGayBbsMessageMutation} from "./services/telegramMessageMutation.js";
 import { Markup, Telegraf } from "telegraf";
+import {registerSpoilerModeration,startSpoilerNoticeCleanup,isUnspoileredMedia} from "./bot/spoilerModeration.js";
+import iphoneGuide from "../assets/spoiler-guides/spoiler_ui_v3_01_iPhone.png";
+import ipadGuide from "../assets/spoiler-guides/spoiler_ui_v3_02_iPad.png";
+import androidGuide from "../assets/spoiler-guides/spoiler_ui_v3_03_Android.png";
+import web_aGuide from "../assets/spoiler-guides/spoiler_ui_v3_04_Web_A.png";
+import web_kGuide from "../assets/spoiler-guides/spoiler_ui_v3_05_Web_K.png";
+import desktopGuide from "../assets/spoiler-guides/spoiler_ui_v3_06_Desktop.png";
 import { registerProfileHandlers } from "./bot/profileHandlers.js";
 import {registerStartlessNavigationHandlers} from "./bot/startlessNavigationHandlers.js";
 import {registerCompactProfileHandlers,startCompactProfileEditor,returnFromCompactAppearance} from "./bot/profileCompactHandlers.js";
@@ -36,6 +43,7 @@ import {handleOnlineGateStart,registerOnlineGateCheckHandler} from "./services/o
 import {pool,configureGaybbsDatabaseWaits} from "./db/index.js";
 import {registerBugReportHandlers,startBugReport,startBugReportDeliveryWorker} from "./bot/bugReportHandlers.js";
 import {startTumblrBridge} from "./services/tumblrBridgeServer.js";
+import { handleTumblrEntryStart } from "./services/tumblrGateEntry.js";
 import {
   BARE_START_POSTING_TEXT,
   bareStartPostingExtra,
@@ -66,7 +74,7 @@ async function main():Promise<void>{
  bot.use(async(ctx,next)=>{
   boundTelegramCalls(ctx.telegram);
   if(mutation)installGayBbsMessageMutation(ctx.telegram,mutation.mutate,
-   ctx.message&&ctx.chat?.type==="private"?{chatId:ctx.chat.id,messageId:ctx.message.message_id}:undefined);
+   ctx.message&&ctx.chat&&(ctx.chat.type==="private"||isUnspoileredMedia(ctx.message))?{chatId:ctx.chat.id,messageId:ctx.message.message_id}:undefined);
   let complete!:()=>void;
   const settled=new Promise<void>(resolve=>{complete=resolve;});
   settling.set(ctx.update.update_id,settled);
@@ -88,10 +96,22 @@ async function main():Promise<void>{
   catch(error){console.error("GAYBBS_UPDATE_FAILED type="+ctx.updateType+" elapsed_ms="+(Date.now()-started));throw error;}
   finally{clearTimeout(slow);settling.delete(ctx.update.update_id);complete();}
  });
+ registerSpoilerModeration(bot,{
+  iphone:Buffer.from(iphoneGuide,"base64"),
+  ipad:Buffer.from(ipadGuide,"base64"),
+  android:Buffer.from(androidGuide,"base64"),
+  web_a:Buffer.from(web_aGuide,"base64"),
+  web_k:Buffer.from(web_kGuide,"base64"),
+  desktop:Buffer.from(desktopGuide,"base64"),
+ });
  registerBugReportHandlers(bot);
  registerStartlessNavigationHandlers(bot);
  bot.start(async ctx=>{
   if(ctx.chat.type!=="private")return;
+  if(ctx.startPayload?.startsWith("tc_")){
+   await handleTumblrEntryStart(ctx,ctx.startPayload);
+   return;
+  }
   if(ctx.startPayload?.startsWith("p_")){
    try {
     const origin=await activateTopicDmEntry(ctx.from.id,ctx.startPayload,ctx.telegram);
@@ -335,6 +355,7 @@ async function main():Promise<void>{
  });
  let stopWorkers:(()=>Promise<void>)|undefined;
  let stopReports:(()=>Promise<void>)|undefined;
+ let stopSpoiler:(()=>Promise<void>)|undefined;
  let tumblrBridge:ReturnType<typeof startTumblrBridge>=null;
  let stopping=false;
  let monitor:ReturnType<typeof setInterval>|undefined;
@@ -342,7 +363,7 @@ async function main():Promise<void>{
  const stop=(signal:string)=>{
   if(stopping)return;
   stopping=true;
-  void stopReports?.();void stopWorkers?.();
+  void stopReports?.();void stopWorkers?.();void stopSpoiler?.();
   bot.stop(signal);
  };
  process.once("SIGINT",()=>{try{stop("SIGINT");}catch{process.exitCode=1;}});
@@ -355,6 +376,7 @@ async function main():Promise<void>{
    console.log("GAYBBS_BOT_READY bot_id="+me.id);
    stopWorkers=startGayBbsWorkers(bot.telegram);
    stopReports=startBugReportDeliveryWorker(bot.telegram);
+   stopSpoiler=startSpoilerNoticeCleanup(bot.telegram);
    monitor=setInterval(()=>{
     const health=pollingHealth();
     if(Date.now()-health.lastSuccess<180000||Date.now()<health.retryUntil)return;
@@ -370,7 +392,7 @@ async function main():Promise<void>{
   });
  }finally{
   if(monitor)clearInterval(monitor);
-  await Promise.allSettled([stopReports?.(),stopWorkers?.(),maintenance]);
+  await Promise.allSettled([stopReports?.(),stopWorkers?.(),stopSpoiler?.(),maintenance]);
   if(tumblrBridge)await new Promise<void>(resolve=>tumblrBridge!.close(()=>resolve()));
   await closePool();
   await mutation?.close();
