@@ -75,7 +75,7 @@ test("notification links reject malformed tokens before database or Telegram",as
 
 import {verifyGeneralBoards} from "../src/services/tumblrGeneralRouting.js";
 import {BOARD_KEYS,BOARD_GROUP_CHAT_IDS} from "../src/services/topicRouting.js";
-test("General routing requires all three exact forums, one registered human owner, live Bot admin and canonical GATE",async()=>{
+test("General routing requires all three exact forums, each registered human owner, live Bot admin and canonical GATE",async()=>{
  const ids=BOARD_KEYS.map(k=>BOARD_GROUP_CHAT_IDS[k]);
  const mock=(denied?:number,nonForum?:number)=>({
   getMe:async()=>({id:7,is_bot:true,username:"GayBBS_bot"}),
@@ -89,7 +89,9 @@ test("General routing requires all three exact forums, one registered human owne
  assert.equal(proof.anchorId,2);
  await assert.rejects(()=>verifyGeneralBoards(mock(ids[1]),target,anchor),/BRIDGE_GENERAL_ADMIN_UNVERIFIED/);
  await assert.rejects(()=>verifyGeneralBoards(mock(undefined,ids[2]),target,anchor),/BRIDGE_GENERAL_ADMIN_UNVERIFIED/);
- await assert.rejects(()=>verifyGeneralBoards(mock(),async id=>({...await target(id),owner_user_id:id===ids[2]?43:42}),anchor),/BRIDGE_GENERAL_OWNER_MISMATCH/);
+ const distinct=await verifyGeneralBoards(mock(),async id=>({...await target(id),owner_user_id:id===ids[2]?43:42}),anchor);
+ assert.deepEqual(distinct.routes.map(x=>x.ownerId),[42,42,43]);
+ await assert.rejects(()=>verifyGeneralBoards(mock(),async id=>({...await target(id),target_id:1}),anchor),/BRIDGE_GENERAL_TARGET_MISMATCH/);
  await assert.rejects(()=>verifyGeneralBoards(mock(),target,async()=>null),/BRIDGE_COMMON_GATE_UNVERIFIED/);
  await assert.rejects(()=>handleTumblrBridge(mock(),{action:"bind_general",destination:"1"}),/BRIDGE_TARGET_INVALID/);
 });
