@@ -26,6 +26,8 @@ export type TumblrBridgeInput = {
   text?: string;
   notice?:string;
   link_id?: string;
+  link_ids?: string[];
+  operation_keys?: string[];
   after?: string;
   include_revisits?: boolean;
   buttons?: unknown;
@@ -80,7 +82,7 @@ export async function handleTumblrBridge(
    const link=input.link_id;
    if(typeof link!=="string"||! /^[A-Za-z0-9_-]{24}$/.test(link)||typeof input.text!=="string"||!input.text.trim()||input.text.length>3500)throw Error("BRIDGE_CAMPAIGN_SHARE_INVALID");
    await assertFeatureReleased("announcement");
-   const bound=await pool.query("SELECT 1 FROM tumblr_entry_links WHERE link_id=$1 AND posting_topic_id=$2 AND owner_user_id=$3 AND notification_only=FALSE",[link,topicId,ownerId]);
+   const bound=await pool.query("SELECT 1 FROM tumblr_entry_links WHERE link_id=$1 AND posting_topic_id=$2 AND owner_user_id=$3 AND notification_only=FALSE AND closed_at IS NULL",[link,topicId,ownerId]);
    if(bound.rowCount!==1)throw Error("BRIDGE_LINK_CONFLICT");
    const bot=await telegram.getMe();
    const apply=tumblrEntryUrl(link,bot.username);

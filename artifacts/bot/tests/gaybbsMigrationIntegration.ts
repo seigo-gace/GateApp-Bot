@@ -158,6 +158,16 @@ try{
   {action:"entry_events",destination:String(proofTopic),link_id:testLink,after:"0"},
   proofTopic,-1002373696859,987654,111001);
  assert.equal(original?.events?.filter(e=>e.user_id==="333005").length,1);
+ const retiredOp="ab".repeat(32);
+ await pool.query("INSERT INTO tumblr_dm_deliveries(operation_key,posting_topic_id,owner_user_id,recipient_user_id,payload_digest,state,message_id) VALUES($1,$2,111001,333005,'fixture','sent',123)",[retiredOp,proofTopic]);
+ const retire={action:"campaign_retire",destination:String(proofTopic),link_ids:[testLink],operation_keys:[retiredOp]};
+ await assert.rejects(handleTumblrEntryBridge(gateProofTelegram,retire,proofTopic,-1002373696859,987654,111002),/BRIDGE_RETIRE_SCOPE/);
+ assert.deepEqual(await handleTumblrEntryBridge(gateProofTelegram,retire,proofTopic,-1002373696859,987654,111001),{verified:true,retired_links:1,retired_operations:1});
+ assert.deepEqual(await handleTumblrEntryBridge(gateProofTelegram,retire,proofTopic,-1002373696859,987654,111001),{verified:true,retired_links:1,retired_operations:1});
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM tumblr_entry_visits WHERE link_id=$1",[testLink])).rows[0].n,0);
+ assert.deepEqual((await pool.query("SELECT recipient_user_id,message_id,payload_digest FROM tumblr_dm_deliveries WHERE operation_key=$1",[retiredOp])).rows[0],{recipient_user_id:null,message_id:null,payload_digest:"retired"});
+ await assert.rejects(recordTumblrEntryVisit(testLink,333005,"member","Example",987654),/BRIDGE_LINK_CLOSED/);
+ await pool.query("DELETE FROM tumblr_dm_deliveries WHERE operation_key=$1",[retiredOp]);
  await pool.query("DELETE FROM tumblr_entry_revisits WHERE link_id=$1",[testLink]);
  await pool.query("DELETE FROM tumblr_entry_visits WHERE link_id=$1",[testLink]);
  await pool.query("DELETE FROM tumblr_entry_links WHERE link_id=$1",[testLink]);
