@@ -32,12 +32,16 @@ async function registerShare(ownerId:number,revision:number,draft:LinkDraft,camp
      media_caption,caption_above,share_code,media_extras)
    VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10,$11::jsonb)
    ON CONFLICT(request_key) DO UPDATE SET
-     request_key=EXCLUDED.request_key
+     request_key=EXCLUDED.request_key,
+     content=CASE WHEN $12::boolean THEN EXCLUDED.content ELSE link_button_posts.content END,
+     buttons=CASE WHEN $12::boolean THEN EXCLUDED.buttons ELSE link_button_posts.buttons END
+   WHERE link_button_posts.owner_user_id=EXCLUDED.owner_user_id
+     AND (NOT $12::boolean OR (link_button_posts.share_code=EXCLUDED.share_code AND link_button_posts.status='draft'))
    RETURNING link_post_id,owner_user_id,content,buttons,columns,media_kind,
      media_file_id,media_caption,caption_above,share_code,media_extras`,
   [key,ownerId,draft.text,JSON.stringify(draft.buttons),draft.columns,
    media?.type??null,media?.fileId??null,media?.caption??null,draft.captionAbove===true,code,
-   JSON.stringify(draft.mediaExtras??[])]);
+   JSON.stringify(draft.mediaExtras??[]),!!campaignLink]);
  if(q.rows.length!==1)throw Error("LINK_SHARE_REGISTER_UNCONFIRMED");
  const row=q.rows[0];
  const persisted:LinkDraft={text:String(row.content),buttons:row.buttons,
