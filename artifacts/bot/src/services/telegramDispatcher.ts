@@ -130,7 +130,7 @@ export function createTelegramDispatcher(telegram:Telegram){
    }
    return sent.message_id;
   },
-  async revise(t:TransportTarget,messageId:number,message:TransportMessage):Promise<void>{
+  async revise(t:TransportTarget,messageId:number,message:TransportMessage,verifyPlainText=false):Promise<void>{
    assertTarget(t);
    if(!Number.isSafeInteger(messageId)||messageId<=0)throw new Error("MPB_MESSAGE_ID_INVALID");
    const keyboard=message.buttons===undefined?undefined:
@@ -141,6 +141,8 @@ export function createTelegramDispatcher(telegram:Telegram){
      ...keyboard,
     });
     assertOriginalEditReceipt(ack,t.chatId,messageId);
+    if(verifyPlainText&&(message.parseMode||typeof ack!=="object"||!("text" in ack)||ack.text!==message.text))
+     throw Error("MPB_EDIT_TEXT_RECEIPT_MISMATCH");
     if(keyboard){
      const returned=ack as {reply_markup?:{inline_keyboard?:unknown}};
      if(!sameTransportButtons(returned.reply_markup?.inline_keyboard??[],keyboard.reply_markup.inline_keyboard))

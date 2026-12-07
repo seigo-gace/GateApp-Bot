@@ -68,3 +68,15 @@ test("verified General omits thread option for text and all media; ordinary topi
   for(const {opts} of calls){if(threadId===1)assert.equal(Object.prototype.hasOwnProperty.call(opts,"message_thread_id"),false);else assert.equal(opts.message_thread_id,42);}
  }
 });
+
+test("campaign in-place edit verifies original message, exact plain text and keyboard",async()=>{
+ const buttons=[[{text:"Telegramから応募する",url:"https://t.me/GayBBS_bot?start=tc_"+"A".repeat(24)}]];
+ const target={chatId:-1003847210571,threadId:1};
+ let edited=0;
+ const dispatcher=createTelegramDispatcher({async editMessageText(chatId:number,id:number,_inline:unknown,text:string,extra:any){
+  edited++;return {message_id:id,chat:{id:chatId},text:edited===1?text:"wrong",reply_markup:extra.reply_markup};
+ }} as any);
+ await dispatcher.revise(target,77,{text:"Telegram応募",buttons},true);
+ await assert.rejects(()=>dispatcher.revise(target,77,{text:"修正",buttons},true),/MPB_EDIT_TEXT_RECEIPT_MISMATCH/);
+ assert.equal(edited,2);
+});

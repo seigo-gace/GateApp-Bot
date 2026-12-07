@@ -4,7 +4,8 @@
  */
 import { createServer, type Server } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
-import { timingSafeEqual } from "node:crypto";
+import { timingSafeEqual,createHash } from "node:crypto";
+import {createTelegramDispatcher,sameTransportButtons} from "./telegramDispatcher.js";
 import type { Telegram } from "telegraf";
 import * as targetRepo from "../repositories/targetRepo.js";
 import { getVerifiedTopic } from "./postingDelivery.js";
@@ -15,7 +16,7 @@ import { pool } from "../db/index.js";
 import { eligible, handleTumblrEntryBridge, type EntryBridgeInput, type EntryBridgeOutput } from "./tumblrGateEntry.js";
 
 export type TumblrBridgeInput = {
-  action: "authorize"|"member"|"publish"|"lookup"|"readback"|"bind_general"|EntryBridgeInput["action"];
+  action: "authorize"|"member"|"publish"|"lookup"|"readback"|"bind_general"|"revise_campaign"|EntryBridgeInput["action"];
   destination: string;
   user_id?: string;
   operation_key?: string;
@@ -26,6 +27,7 @@ export type TumblrBridgeInput = {
   include_revisits?: boolean;
   buttons?: unknown;
   cm_buttons?: unknown;
+  expected_digest?:string;
 };
 export type TumblrBridgeOutput = {
   verified?: boolean; authorized?: boolean; message_id?: string;
@@ -94,6 +96,30 @@ export async function handleTumblrBridge(
  if(typeof op!=="string"||! /^[a-zA-Z0-9_-]{1,80}$/.test(op))
    throw new Error("BRIDGE_OPERATION_INVALID");
  const key="announcement:"+op+":1:"+topicId;
+ if(input.action==="revise_campaign"){
+   if(topic.threadId!==1||!/^campaign_[0-9a-f]{64}$/.test(op)||typeof input.message_id!=="string"||! /^[1-9][0-9]{0,15}$/.test(input.message_id)||typeof input.expected_digest!=="string"||! /^[0-9a-f]{64}$/.test(input.expected_digest)||typeof input.text!=="string"||!input.text.trim()||input.text.length>3500)throw Error("BRIDGE_CAMPAIGN_REVISION_INVALID");
+   const buttons=tumblrUrlRows(input.buttons);
+   await assertFeatureReleased("announcement");
+   const chat=await telegram.getChat(topic.chatId);const bot=await telegram.getMe();
+   const [owner,member]=await Promise.all([telegram.getChatMember(topic.chatId,ownerId),telegram.getChatMember(topic.chatId,bot.id)]);
+   if(chat.id!==topic.chatId||chat.type!=="supergroup"||chat.is_forum!==true||!["administrator","creator"].includes(owner.status)||owner.user.id!==ownerId||owner.user.is_bot||!["administrator","creator"].includes(member.status)||member.user.id!==bot.id)throw Error("BRIDGE_GENERAL_ADMIN_UNVERIFIED");
+   const cx=await pool.connect();
+   try{
+    await cx.query("BEGIN");
+    const args=[key,ownerId,topicId,input.message_id];
+    const found=await cx.query("SELECT rendered_text,inline_buttons FROM posting_deliveries WHERE operation_key=$1 AND owner_user_id=$2 AND posting_topic_id=$3 AND telegram_message_id=$4 AND source_type='announcement' AND status='sent' FOR UPDATE",args);
+    if(found.rows.length!==1)throw Error("BRIDGE_CAMPAIGN_RECEIPT_MISSING");
+    const row=found.rows[0];const rendered=escapeProfileHtml(input.text);
+    const desired=row.rendered_text===rendered&&sameTransportButtons(row.inline_buttons,buttons);
+    if(!desired&&createHash("sha256").update(row.rendered_text??"","utf8").digest("hex")!==input.expected_digest)throw Error("BRIDGE_CAMPAIGN_REVISION_CONFLICT");
+    // Same exact message and desired content; a definite already-matches response
+    // reconciles an interrupted edit, never publishes another message.
+    await createTelegramDispatcher(telegram).revise({chatId:topic.chatId,threadId:topic.threadId},Number(input.message_id),{text:input.text,buttons},true);
+    const updated=await cx.query("UPDATE posting_deliveries SET rendered_text=$5,inline_buttons=$6::jsonb,updated_at=NOW() WHERE operation_key=$1 AND owner_user_id=$2 AND posting_topic_id=$3 AND telegram_message_id=$4 AND status='sent'",[...args,rendered,JSON.stringify(buttons)]);
+    if(updated.rowCount!==1)throw Error("BRIDGE_CAMPAIGN_REVISION_STALE");
+    await cx.query("COMMIT");return {verified:true,message_id:input.message_id,inline_keyboard:buttons};
+   }catch(error){await cx.query("ROLLBACK");throw error;}finally{cx.release();}
+ }
  if(input.action==="lookup"){
    const r=await pool.query<{status:string;telegram_message_id:string|null}>(
     "SELECT status,telegram_message_id FROM posting_deliveries WHERE operation_key=$1 AND owner_user_id=$2 AND posting_topic_id=$3",
