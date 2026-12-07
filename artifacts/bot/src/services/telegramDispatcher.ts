@@ -82,11 +82,14 @@ export function createTelegramDispatcher(telegram:Telegram){
     await onMessages(ids);
    };
    assertTarget(t);
+   // Verified General route uses the forum root; Telegram's send APIs omit
+   // message_thread_id for General. Keep every other topic explicit.
+   const threadOptions=t.threadId===1?{}:{message_thread_id:t.threadId};
    const media=message.media??[];
    if(media.length>5)throw Error("ANNOUNCEMENT_MEDIA_LIMIT");
    if(publicationAnchorKind(message.text,media)==="caption"){
     const one=media[0]!;
-    const opts={message_thread_id:t.threadId,caption:message.text,
+    const opts={...threadOptions,caption:message.text,
      ...(message.parseMode?{parse_mode:message.parseMode}:{}),
      ...(markup(message.buttons)||{})};
     const sent=one.kind==="photo"?
@@ -96,7 +99,7 @@ export function createTelegramDispatcher(telegram:Telegram){
     return sent.message_id;
    }
    const sent=await telegram.sendMessage(t.chatId,message.text,{
-    message_thread_id:t.threadId,
+    ...threadOptions,
     ...(message.parseMode?{parse_mode:message.parseMode}:{}),
     ...(markup(message.buttons)||{}),
    });
@@ -106,20 +109,20 @@ export function createTelegramDispatcher(telegram:Telegram){
    for(let i=0;i<media.length;){
     const one=media[i]!;
     if(one.kind==="sticker"){
-     await record([await telegram.sendSticker(t.chatId,one.fileId,{message_thread_id:t.threadId})]);
+     await record([await telegram.sendSticker(t.chatId,one.fileId,threadOptions)]);
      i++;continue;
     }
     let end=i+1;
     while(end<media.length&&media[end]!.kind!=="sticker")end++;
     const batch=media.slice(i,end);
     if(batch.length===1){
-     const item=one.kind==="photo"?await telegram.sendPhoto(t.chatId,one.fileId,{message_thread_id:t.threadId}):
-      await telegram.sendVideo(t.chatId,one.fileId,{message_thread_id:t.threadId});
+     const item=one.kind==="photo"?await telegram.sendPhoto(t.chatId,one.fileId,threadOptions):
+      await telegram.sendVideo(t.chatId,one.fileId,threadOptions);
      await record([item]);
     }else{
      const items=await telegram.sendMediaGroup(t.chatId,
       batch.map(x=>({type:x.kind,media:x.fileId})) as Parameters<typeof telegram.sendMediaGroup>[1],
-      {message_thread_id:t.threadId});
+      threadOptions);
      if(onMessages&&items.length!==batch.length)throw Error("MPB_ALBUM_RECEIPT_INCOMPLETE");
      await record(items);
     }
