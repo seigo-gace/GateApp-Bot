@@ -8,13 +8,14 @@ import { timingSafeEqual } from "node:crypto";
 import type { Telegram } from "telegraf";
 import * as targetRepo from "../repositories/targetRepo.js";
 import { getVerifiedTopic } from "./postingDelivery.js";
+import {bindGeneralAnnouncements} from "./tumblrGeneralRouting.js";
 import { assertFeatureReleased, publishPost } from "./publishService.js";
 import { escapeProfileHtml } from "./profileCore.js";
 import { pool } from "../db/index.js";
 import { eligible, handleTumblrEntryBridge, type EntryBridgeInput, type EntryBridgeOutput } from "./tumblrGateEntry.js";
 
 export type TumblrBridgeInput = {
-  action: "authorize"|"member"|"publish"|"lookup"|"readback"|EntryBridgeInput["action"];
+  action: "authorize"|"member"|"publish"|"lookup"|"readback"|"bind_general"|EntryBridgeInput["action"];
   destination: string;
   user_id?: string;
   operation_key?: string;
@@ -29,6 +30,7 @@ export type TumblrBridgeInput = {
 export type TumblrBridgeOutput = {
   verified?: boolean; authorized?: boolean; message_id?: string;
   inline_keyboard?: {text:string;url:string}[][];
+  destinations?:Record<string,string>; gate_topic_id?:string;
 } & EntryBridgeOutput;
 
 /** Only URL rows belong to this owner contract; never accept callback/copy actions. */
@@ -53,6 +55,10 @@ export function tumblrUrlRows(value:unknown):{text:string;url:string}[][]{
 export async function handleTumblrBridge(
  telegram: Telegram, input: TumblrBridgeInput
 ): Promise<TumblrBridgeOutput> {
+ if(input?.action==="bind_general"){
+   if(input.destination!=="general"||Object.keys(input).length!==2)throw Error("BRIDGE_TARGET_INVALID");
+   return bindGeneralAnnouncements(telegram);
+ }
  if (typeof input?.destination!=="string"||
      !/^[1-9][0-9]{0,12}$/.test(input.destination))
    throw new Error("BRIDGE_TARGET_INVALID");
