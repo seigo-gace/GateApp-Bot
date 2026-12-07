@@ -6,11 +6,12 @@
  * deletion is confirmed; otherwise cleanup loses the only message ID.
  */
 import {pool} from "../db/index.js";
+import {purgeConfirmedNoticeRelay} from "./noticeRelayCleanup.js";
 
 export function shouldPurgeAnnouncement(
  status:string,roomLinked:boolean,expiresAt:Date|null,now:Date
 ):boolean{
- if(roomLinked)return false;
+ if(roomLinked||["publishing","sync_error","needs_reconcile"].includes(status))return false;
  if(["closed","cancelled","finished"].includes(status))return true;
  return expiresAt instanceof Date&&Number.isFinite(expiresAt.getTime())&&
    expiresAt.getTime()<=now.getTime();
@@ -30,6 +31,7 @@ export async function purgeDisposableAnnouncements(limit=20):Promise<number>{
       event_at,deadline_at,scheduled_at,publish_at
       FROM announcement_posts a
      WHERE a.room_id IS NULL AND a.kind <> 'recruitment'
+       AND a.status NOT IN ('publishing','sync_error','needs_reconcile')
        AND (a.status IN ('closed','cancelled','finished')
          OR (a.expires_at IS NOT NULL AND a.expires_at<=NOW()))
        AND NOT EXISTS (
@@ -43,6 +45,8 @@ export async function purgeDisposableAnnouncements(limit=20):Promise<number>{
          WHERE n.announcement_id=a.announcement_id
            AND n.state IN ('pending','sending','needs_reconcile')
        )
+       AND NOT EXISTS (SELECT 1 FROM notice_dm_sessions s WHERE s.announcement_id=a.announcement_id AND s.expires_at>NOW())
+       AND NOT EXISTS (SELECT 1 FROM notice_direct_messages m WHERE m.announcement_id=a.announcement_id AND m.state<>'sent')
      ORDER BY announcement_id
      LIMIT $1 FOR UPDATE SKIP LOCKED`,[limit]);
   const ids=candidates.rows.filter(x=>
@@ -52,6 +56,7 @@ export async function purgeDisposableAnnouncements(limit=20):Promise<number>{
    await client.query("COMMIT");
    return 0;
   }
+  await purgeConfirmedNoticeRelay(client,ids);
   await client.query(
    `DELETE FROM announcement_application_sessions WHERE token_hash IN
      (SELECT token_hash FROM announcement_application_entries

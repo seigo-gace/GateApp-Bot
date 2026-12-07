@@ -21,6 +21,7 @@ import {registerPostingHandlers} from "../src/bot/postingHandlers.js";
 import {purgeDisposableAnnouncements,purgeAbandonedDrafts} from "../src/services/announcementPurge.js";
 import {roomStatusMessage,updateNextRoomStatusMessage} from "../src/services/roomPostStatus.js";
 import {finalizeNextRoom} from "../src/services/roomTerminalFinalizer.js";
+import {purgeRoomTerminal} from "../src/services/roomPurge.js";
 import {archiveNextTerminalAnnouncement} from "../src/services/announcementArchive.js";
 import {currentDmTextOwner} from "../src/services/dmInputOwner.js";
 import {claimDelivery,markDeliveryUnknown} from "../src/services/postingDelivery.js";
@@ -488,6 +489,22 @@ try{
    "SELECT count(*)::int AS n FROM posting_deliveries WHERE operation_key='purge-delivery' AND status='archived' AND owner_delete_kind='notice' AND rendered_text IS NULL AND inline_buttons IS NULL AND telegram_message_id=5678"
   )).rows[0].n,1);
  assert.equal(await purgeDisposableAnnouncements(),0);
+ // Terminal notice DM children used to prevent the parent DELETE via FK.
+ // Pending delivery and active input must survive; settled children may go.
+ const relayNotice=await pool.query("INSERT INTO announcement_posts(request_key,owner_user_id,kind,text,status) VALUES('debug-relay-purge',888051,'announcement','relay','closed') RETURNING announcement_id");
+ const relayId=Number(relayNotice.rows[0].announcement_id);
+ await pool.query("INSERT INTO notice_dm_sessions(owner_user_id,announcement_id,scope,expires_at) VALUES(888051,$1,'all',NOW()+INTERVAL '30 minutes')",[relayId]);
+ await pool.query("INSERT INTO notice_direct_messages(announcement_id,sender_user_id,recipient_user_id,content,state) VALUES($1,888051,888052,'fixture','needs_reconcile')",[relayId]);
+ await purgeDisposableAnnouncements();
+ assert.equal((await pool.query("SELECT 1 FROM announcement_posts WHERE announcement_id=$1",[relayId])).rows.length,1);
+ await pool.query("UPDATE notice_direct_messages SET state='sent' WHERE announcement_id=$1",[relayId]);
+ await purgeDisposableAnnouncements();
+ assert.equal((await pool.query("SELECT 1 FROM announcement_posts WHERE announcement_id=$1",[relayId])).rows.length,1);
+ await pool.query("UPDATE notice_dm_sessions SET expires_at=NOW()-INTERVAL '1 minute' WHERE announcement_id=$1",[relayId]);
+ await purgeDisposableAnnouncements();
+ for(const table of ["announcement_posts","notice_dm_sessions","notice_direct_messages"])
+  assert.equal((await pool.query("SELECT 1 FROM "+table+" WHERE announcement_id=$1",[relayId])).rows.length,0,table);
+ console.log("NOTICE_RELAY_CLEANUP_WAIT_AND_SETTLED_FK=PASS");
  // The original anchor and complete media receipt determine the API method.
  // No synthetic replacement message, media deletion or guessed legacy format.
  process.env.GAYBBS_ANNOUNCEMENT_ARCHIVE_ENABLED="enabled";
@@ -592,6 +609,13 @@ try{
   `UPDATE announcement_notifications SET state='sent'
    WHERE announcement_id=$1 AND state IN ('pending','needs_reconcile')`,[linkedId]);
  process.env.GAYBBS_ROOM_TERMINAL_PURGE_ENABLED="enabled";
+ await pool.query("INSERT INTO notice_dm_sessions(owner_user_id,announcement_id,scope,expires_at) VALUES(111001,$1,'all',NOW()+INTERVAL '30 minutes')",[linkedId]);
+ await pool.query("INSERT INTO notice_direct_messages(announcement_id,sender_user_id,recipient_user_id,content,state) VALUES($1,111001,222001,'fixture','needs_reconcile')",[linkedId]);
+ const terminalRev=Number((await pool.query("SELECT revision FROM room_posts WHERE room_id=$1",[roomId])).rows[0].revision);
+ await assert.rejects(purgeRoomTerminal(111001,roomId,terminalRev,"finish"),/NOTICE_RELAY_NOT_SETTLED/);
+ assert.equal(await finalizeNextRoom(),null,"active relay must defer terminal cleanup");
+ await pool.query("UPDATE notice_direct_messages SET state='sent' WHERE announcement_id=$1",[linkedId]);
+ await pool.query("UPDATE notice_dm_sessions SET expires_at=NOW()-INTERVAL '1 minute' WHERE announcement_id=$1",[linkedId]);
  const purged=await finalizeNextRoom();
  assert.equal(purged,roomId);
  delete process.env.GAYBBS_ROOM_TERMINAL_PURGE_ENABLED;
@@ -600,6 +624,8 @@ try{
   ["SELECT 1 FROM room_source_events WHERE room_id=$1",[roomId]],
   ["SELECT 1 FROM room_status_message_edits WHERE edit_id=$1",[endEdit!.editId]],
   ["SELECT 1 FROM announcement_posts WHERE announcement_id=$1",[linkedId]],
+  ["SELECT 1 FROM notice_dm_sessions WHERE announcement_id=$1",[linkedId]],
+  ["SELECT 1 FROM notice_direct_messages WHERE announcement_id=$1",[linkedId]],
 
  ] as const){
   assert.equal((await pool.query(query,[...params])).rows.length,0,query);
