@@ -303,8 +303,10 @@ export async function claimProfileRevisionUpdate(
  const r=await pool.query(
   `UPDATE profile_publications SET status='sync_error',pending_revision=$4,
    last_error='RECONCILE_REQUIRED_IF_AMBIGUOUS',updated_at=NOW()
-   WHERE owner_user_id=$1 AND chat_id=$2 AND thread_id=$3 AND status='published'
-     AND synced_revision<$4 AND message_id IS NOT NULL
+   WHERE owner_user_id=$1 AND chat_id=$2 AND thread_id=$3
+     AND ((status='published' AND synced_revision<$4)
+       OR (status='hidden' AND removed_by_delete=FALSE AND synced_revision<=$4))
+     AND message_id IS NOT NULL
      AND EXISTS(SELECT 1 FROM profiles WHERE owner_user_id=$1 AND revision=$4)
    RETURNING message_id`,
   [id,chatId,threadId,revision]);
