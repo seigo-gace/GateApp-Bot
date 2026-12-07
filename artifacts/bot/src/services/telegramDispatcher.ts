@@ -8,7 +8,19 @@ import {assertTelegramInlineKeyboard} from "./telegramClientCompatibility.js";
 import {publicNavigationButton} from "./startlessNavigation.js";
 export type TransportTarget={chatId:number;threadId:number};
 export type TransportButton={text:string;url?:string;callback_data?:string;copy_text?:{text:string};style?:"primary"|"success"|"danger"};
-export type TransportMessage={text:string;parseMode?:"HTML"|"MarkdownV2";media?:readonly {kind:"photo"|"video"|"sticker";fileId:string}[];buttons?:readonly (readonly TransportButton[])[]};
+export type CampaignBoldEntity={type:"bold";offset:number;length:number};
+/** Exact approved New Year heading, bonus heading and quantity emphasis.
+ * Telegram entity offsets count UTF-16 code units, as do JS string indices. */
+export function approvedCampaignEntities(text:string):CampaignBoldEntity[]|undefined{
+ const lines=["🎍 2027年 お年玉プレゼントキャンペーン 🎍","🎊 さらにダブルチャンス！","合計2個プレゼントします！"];
+ if(!text.startsWith(lines[0]+"\n\n"))return undefined;
+ const found=lines.map(line=>({type:"bold" as const,offset:text.indexOf(line),length:line.length}));
+ if(found.some((e,i)=>e.offset<0||text.indexOf(lines[i]!,e.offset+e.length)>=0||
+    (e.offset!==0&&text[e.offset-1]!=="\n")||
+    (e.offset+e.length!==text.length&&text[e.offset+e.length]!=="\n")))return undefined;
+ return found;
+}
+export type TransportMessage={text:string;entities?:CampaignBoldEntity[];parseMode?:"HTML"|"MarkdownV2";media?:readonly {kind:"photo"|"video"|"sticker";fileId:string}[];buttons?:readonly (readonly TransportButton[])[]};
 /** Same anchor selection for sending and later editing a confirmed receipt. */
 export function publicationAnchorKind(text:string,media:readonly {kind:string}[]):"caption"|"text"{
  return media.length===1&&(media[0]!.kind==="photo"||media[0]!.kind==="video")&&text.length<=1024?"caption":"text";
@@ -138,11 +150,18 @@ export function createTelegramDispatcher(telegram:Telegram){
    try{
     const ack=await telegram.editMessageText(t.chatId,messageId,undefined,message.text,{
      ...(message.parseMode?{parse_mode:message.parseMode}:{}),
+     ...(message.entities?{entities:message.entities}:{}),
      ...keyboard,
     });
     assertOriginalEditReceipt(ack,t.chatId,messageId);
     if(verifyPlainText&&(message.parseMode||typeof ack!=="object"||!("text" in ack)||ack.text!==message.text))
      throw Error("MPB_EDIT_TEXT_RECEIPT_MISMATCH");
+    if(message.entities){
+     const returned=(ack as {entities?:Array<{type:string;offset:number;length:number}>}).entities??[];
+     const bold=returned.filter(e=>e.type==="bold").map(e=>[e.offset,e.length]);
+     if(JSON.stringify(bold)!==JSON.stringify(message.entities.map(e=>[e.offset,e.length])))
+      throw Error("MPB_EDIT_ENTITIES_RECEIPT_MISMATCH");
+    }
     if(keyboard){
      const returned=ack as {reply_markup?:{inline_keyboard?:unknown}};
      if(!sameTransportButtons(returned.reply_markup?.inline_keyboard??[],keyboard.reply_markup.inline_keyboard))

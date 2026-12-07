@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type {Telegram} from "telegraf";
-import {createTelegramDispatcher} from "../src/services/telegramDispatcher.js";
+import {approvedCampaignEntities,createTelegramDispatcher} from "../src/services/telegramDispatcher.js";
 
 test("one MPB Telegram adapter sends, revises same message id and cancels",async()=>{
  const calls:Array<{method:string;id?:number;text?:string}>=[];
@@ -79,4 +79,19 @@ test("campaign in-place edit verifies original message, exact plain text and key
  await dispatcher.revise(target,77,{text:"Telegram応募",buttons},true);
  await assert.rejects(()=>dispatcher.revise(target,77,{text:"修正",buttons},true),/MPB_EDIT_TEXT_RECEIPT_MISMATCH/);
  assert.equal(edited,2);
+});
+
+test("approved New Year heading and bonus emphasis retain exact text and UTF-16 positions",async()=>{
+ const text="🎍 2027年 お年玉プレゼントキャンペーン 🎍\n\n🎊 さらにダブルチャンス！\n\n合計2個プレゼントします！";
+ const entities=approvedCampaignEntities(text)!;
+ assert.deepEqual(entities.map(e=>text.slice(e.offset,e.offset+e.length)),["🎍 2027年 お年玉プレゼントキャンペーン 🎍","🎊 さらにダブルチャンス！","合計2個プレゼントします！"]);
+ assert.equal(approvedCampaignEntities("別の投稿"),undefined);
+ let valid=true;
+ const dispatcher=createTelegramDispatcher({async editMessageText(chatId:number,id:number,_inline:unknown,body:string,extra:any){
+  assert.equal(body,text);assert.deepEqual(extra.entities,entities);
+  return {message_id:id,chat:{id:chatId},text:body,entities:valid?extra.entities:[]};
+ }} as any);
+ await dispatcher.revise({chatId:-100123,threadId:1},77,{text,entities},true);
+ valid=false;
+ await assert.rejects(()=>dispatcher.revise({chatId:-100123,threadId:1},77,{text,entities},true),/MPB_EDIT_ENTITIES_RECEIPT_MISMATCH/);
 });

@@ -3,11 +3,12 @@
  */
 import {randomBytes,createHash} from "node:crypto";
 import {pool} from "../db/index.js";
+import {approvedCampaignEntities} from "./telegramDispatcher.js";
 import {validateLinkDraft,type LinkDraft} from "./linkButtonDomain.js";
 import {linkRichPublication,linkUrlKeyboardRows} from "./linkRichPreview.js";
 
 export type LinkShareReceipt={code:string;sourceId:string};
-export type LinkInlinePost={ownerId:number;sourceId:string;draft:LinkDraft};
+export type LinkInlinePost={ownerId:number;sourceId:string;draft:LinkDraft;campaign?:boolean};
 
 export async function registerLinkShare(ownerId:number,revision:number,draft:LinkDraft):Promise<LinkShareReceipt>{
  return registerShare(ownerId,revision,draft);
@@ -117,7 +118,7 @@ export async function readLinkShare(ownerId:number,code:string):Promise<LinkInli
    mediaExtras:Array.isArray(row.media_extras)?row.media_extras:[],
    captionAbove:row.caption_above===true};
  validateLinkDraft(draft);
- return {sourceId:String(row.link_post_id),ownerId,draft};
+ return {sourceId:String(row.link_post_id),ownerId,draft,campaign:isCampaign};
 }
 
 /** The inline result is the SAME Rich Message shown in the final-preview body.
@@ -130,7 +131,7 @@ export function linkInlineResult(post:LinkInlinePost):Record<string,unknown>{
   type:"article",id:"link_"+sourceId,
   title:draft.text.slice(0,80)||"🔗 リンク投稿",
   description:"登録済み投稿をそのまま共有します",
-  input_message_content:{rich_message:linkRichPublication(draft)},
+  input_message_content:post.campaign&&approvedCampaignEntities(draft.text)?{message_text:draft.text,entities:approvedCampaignEntities(draft.text)}:{rich_message:linkRichPublication(draft)},
   reply_markup:{inline_keyboard:linkUrlKeyboardRows(draft)},
  };
 }
