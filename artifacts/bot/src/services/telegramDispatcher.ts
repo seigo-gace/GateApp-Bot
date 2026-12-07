@@ -32,6 +32,33 @@ function markup(buttons:TransportMessage["buttons"]){
  assertTelegramInlineKeyboard(keyboard);
  return keyboard;
 }
+/** Compare ordered actual keyboard content, not JSONB key order. */
+export function sameTransportButtons(a:unknown,b:unknown):boolean{
+ const canonical=(value:unknown)=>{
+  if(!Array.isArray(value)||value.some(row=>!Array.isArray(row)))return null;
+  return JSON.stringify(value.map(row=>row.map(x=>x&&typeof x==="object"?
+   [x.text,x.url??null,x.callback_data??null,x.copy_text?.text??null,x.style??null]:null)));
+ };
+ const left=canonical(a);
+ return left!==null&&left===canonical(b);
+}
+/** Existing source ID only; exact returned keyboard or definite server no-op. */
+export async function editConfirmedKeyboard(telegram:Pick<Telegram,"editMessageReplyMarkup">,target:TransportTarget,messageId:number,buttons:readonly (readonly TransportButton[])[]){
+ assertTarget(target);
+ if(!Number.isSafeInteger(messageId)||messageId<=0)throw Error("MPB_MESSAGE_ID_INVALID");
+ const expected=markup(buttons)?.reply_markup;
+ if(!expected)throw Error("MPB_KEYBOARD_REQUIRED");
+ try{
+  const ack=await telegram.editMessageReplyMarkup(target.chatId,messageId,undefined,expected);
+  if(!ack||typeof ack!=="object"||!("message_id" in ack)||Number(ack.message_id)!==messageId||
+    !("chat" in ack)||Number(ack.chat.id)!==target.chatId||!("reply_markup" in ack)||
+    !sameTransportButtons(ack.reply_markup?.inline_keyboard,expected.inline_keyboard))
+   throw Error("MPB_KEYBOARD_RECEIPT_MISMATCH");
+ }catch(e){
+  const err=e as {response?:{error_code?:number;description?:string}};
+  if(err?.response?.error_code!==400||!/message is not modified/i.test(err.response.description??""))throw e;
+ }
+}
 export function createTelegramDispatcher(telegram:Telegram){
  return {
   async publish(t:TransportTarget,message:TransportMessage,onMessages?:(ids:number[])=>Promise<void>):Promise<number>{

@@ -14,6 +14,8 @@ import web_kGuide from "../assets/spoiler-guides/spoiler_ui_v3_05_Web_K.png";
 import desktopGuide from "../assets/spoiler-guides/spoiler_ui_v3_06_Desktop.png";
 import { registerProfileHandlers } from "./bot/profileHandlers.js";
 import {observeProfileUsername} from "./services/profileRepository.js";
+import {observeRecruitmentContact} from "./services/recruitmentContactRefresh.js";
+import {BOARD_GROUP_CHAT_IDS} from "./services/topicRouting.js";
 import {registerStartlessNavigationHandlers} from "./bot/startlessNavigationHandlers.js";
 import {registerCompactProfileHandlers,startCompactProfileEditor,returnFromCompactAppearance} from "./bot/profileCompactHandlers.js";
 import {registerProfileViewerHandlers,startProfileViewer} from "./bot/profileViewerHandlers.js";
@@ -77,6 +79,10 @@ async function main():Promise<void>{
  configureGaybbsDatabaseWaits();
  await runMigrations();
  const queue=new ActorQueue();
+ const observeIdentity=async(actor:number,username:string|null)=>{
+  const results=await Promise.allSettled([observeProfileUsername(actor,username),observeRecruitmentContact(actor,username)]);
+  if(results.some(r=>r.status==="rejected"))console.warn("GAYBBS_IDENTITY_OBSERVE_FAILED");
+ };
  const settling=new Map<number,Promise<void>>();
  bot.use(async(ctx,next)=>{
   boundTelegramCalls(ctx.telegram);
@@ -96,13 +102,15 @@ async function main():Promise<void>{
     await queue.execute(actor,key,async()=>{
      // Metadata-only observation; never block an existing operation on an
      // identity observation failure, or use a username as an owner key.
-     if(ctx.from&&!ctx.from.is_bot)await observeProfileUsername(actor,ctx.from.username??null)
-      .catch(()=>console.warn("GAYBBS_PROFILE_IDENTITY_OBSERVE_FAILED"));
+     if(ctx.from&&!ctx.from.is_bot)await observeIdentity(actor,ctx.from.username??null);
      await next();
     },async()=>{
      console.log("GAYBBS_DUPLICATE_CALLBACK_COALESCED");
      await ctx.answerCbQuery("処理中です。そのままお待ちください。").catch(()=>undefined);
     });
+   }else if(actor&&ctx.from&&!ctx.from.is_bot&&ctx.chat?.type==="supergroup"&&
+    Object.values(BOARD_GROUP_CHAT_IDS).includes(ctx.chat.id)&&ctx.updateType==="message"){
+    await Promise.all([observeIdentity(actor,ctx.from.username??null),next()]);
    }else await next();
    console.log("GAYBBS_UPDATE_COMPLETED type="+ctx.updateType+" elapsed_ms="+(Date.now()-started));
   }

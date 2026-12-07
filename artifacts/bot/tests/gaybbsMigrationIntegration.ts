@@ -7,6 +7,7 @@ import {renderRecruitmentPreview,renderRecruitmentCard,type RecruitmentInput} fr
 import {resolveRecruitmentPanel} from "../src/services/recruitmentPublicView.js";
 import {runMigrations} from "../src/db/migrate.js";
 import {applyPublishedRecruitmentEdit,deletePublishedRecruitment} from "../src/services/recruitmentPublishedEdit.js";
+import {observeRecruitmentContact,refreshNextRecruitmentContact} from "../src/services/recruitmentContactRefresh.js";
 import {pool,closePool,configureGaybbsDatabaseWaits} from "../src/db/index.js";
 import {submitApplication,decideApplication} from "../src/services/announcementApplications.js";
 import {updateRoomState,changeRoomVisibility} from "../src/services/roomLifecycle.js";
@@ -912,6 +913,33 @@ try{
  const unchangedRecruitment=await applyPublishedRecruitmentEdit(editBot,recruitmentOwner,sourceId,updatedRecruitment.sourceRevision,nextRecruitment);
  assert.equal(editCalls,1);
  assert.equal((await recruitmentState()).status,"published");
+ // Existing manual/linked recruitment receipt, not the owner's private profile.
+ const beforeContact=await recruitmentState();
+ let actualContact:string|null="ci_new_contact",contactEdits=0;
+ const contactBot={getChat:async(owner:number)=>{assert.equal(owner,recruitmentOwner);return {id:owner,username:actualContact};},
+  editMessageReplyMarkup:async(chat:number,msg:number,_inline:unknown,markup:any)=>{
+   assert.equal(chat,-1002373696859);assert.equal(msg,987654);contactEdits++;
+   assert.deepEqual(markup.inline_keyboard.map((row:any)=>row.map((b:any)=>b.text)),[["🪪","🖼️","🎞️","💖","💘"],["連絡する"]]);
+   assert.equal(markup.inline_keyboard[1][0].url,actualContact?"https://t.me/"+actualContact:undefined);
+   return {chat:{id:chat},message_id:msg,reply_markup:markup};
+  },sendMessage:async()=>{throw Error("NO_SEND")},deleteMessage:async()=>{throw Error("NO_DELETE")}
+ } as unknown as Telegram;
+ assert.equal(await observeRecruitmentContact(recruitmentOwner,actualContact),1);
+ assert.equal(await refreshNextRecruitmentContact(contactBot),"current");
+ assert.equal(contactEdits,1);
+ assert.equal(await observeRecruitmentContact(recruitmentOwner,actualContact),0);
+ assert.equal(await refreshNextRecruitmentContact(contactBot),null);
+ actualContact=null;
+ await observeRecruitmentContact(recruitmentOwner,null);
+ assert.equal(await refreshNextRecruitmentContact(contactBot),"current");
+ assert.equal(contactEdits,2);
+ actualContact="ci_recruitment_owner";
+ await observeRecruitmentContact(recruitmentOwner,actualContact);
+ assert.equal(await refreshNextRecruitmentContact({...contactBot,getChat:async()=>{throw Error("timeout")}}),"pending");
+ assert.equal(contactEdits,2);
+ assert.equal(await refreshNextRecruitmentContact(contactBot),"current");
+ assert.deepEqual(await recruitmentState(),beforeContact);
+ console.log("RECRUITMENT_EXISTING_CONTACT_SAME_MESSAGE_AND_BODY=PASS");
  const ambiguousEdit={getChat:async(id:number)=>({id,username:"ci_recruitment_owner"}),
   editMessageText:async()=>{editCalls++;throw Error("ETIMEDOUT");}} as unknown as Telegram;
  await assert.rejects(applyPublishedRecruitmentEdit(ambiguousEdit,recruitmentOwner,sourceId,unchangedRecruitment.sourceRevision,{...nextRecruitment,body:"uncertain"}),/ETIMEDOUT/);

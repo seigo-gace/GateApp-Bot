@@ -4,7 +4,7 @@ import {getProfile} from "./profileRepository.js";
 import {renderRecruitmentCard,recruitmentExtras,validateRecruitmentReady,type RecruitmentInput} from "./recruitmentCompose.js";
 import {getVerifiedTopic} from "./postingDelivery.js";
 import {assertFeatureReleased} from "./publishService.js";
-import {createTelegramDispatcher} from "./telegramDispatcher.js";
+import {createTelegramDispatcher,sameTransportButtons} from "./telegramDispatcher.js";
 import {validLikeTags} from "./profileLike.js";
 import {ensureRecruitmentViewToken,recruitmentIdentitySnapshot,legacyRecruitmentIdentity,recruitmentInputFromRow,recruitmentViewRows,verifiedRecruitmentUsername,RECRUITMENT_UI_VERSION} from "./recruitmentPublicView.js";
 import type {ProfileBasicDraft} from "./profileCore.js";
@@ -16,16 +16,6 @@ export type PublishedRecruitment={
  snapshot:ProfileBasicDraft|null;
 };
 const validId=(v:number)=>Number.isSafeInteger(v)&&v>0;
-/** PostgreSQL JSONB may reorder object keys; the actual ordered button rows,
- * labels, callback/URL/copy targets and styles determine equality. */
-function sameRecruitmentButtons(a:unknown,b:unknown):boolean{
- const canonical=(value:unknown)=>{
-  if(!Array.isArray(value))return null;
-  return value.map(row=>Array.isArray(row)?row.map(x=>x&&typeof x==="object"?
-   [x.text,x.url??null,x.callback_data??null,x.copy_text?.text??null,x.style??null]:null):null);
- };
- return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
-}
 export async function loadPublishedRecruitment(owner:number,sourceId:number):Promise<PublishedRecruitment>{
  if(!validId(owner)||!validId(sourceId))throw Error("RECRUITMENT_PUBLICATION_INVALID");
  const r=await pool.query(
@@ -88,7 +78,7 @@ export async function applyPublishedRecruitmentEdit(
   // Compare the whole presentation, not just text; a media-only edit must
   // still advance the publication snapshot used by the panel.
   if(receipt.rows[0].rendered_text!==rendered||
-     !sameRecruitmentButtons(receipt.rows[0].inline_buttons??[],buttons)){
+     !sameTransportButtons(receipt.rows[0].inline_buttons??[],buttons)){
    attemptedTelegram=true;
    await createTelegramDispatcher(telegram).revise(
     {chatId:publication.chatId,threadId:publication.threadId},

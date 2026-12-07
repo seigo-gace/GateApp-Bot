@@ -511,6 +511,12 @@ export async function runMigrations(): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE announcement_posts ADD COLUMN IF NOT EXISTS contact_refresh_state TEXT NOT NULL DEFAULT 'current'
+        CHECK(contact_refresh_state IN ('current','pending','attempted','uncertain','blocked'));
+      ALTER TABLE announcement_posts ADD COLUMN IF NOT EXISTS contact_desired_username TEXT;
+      ALTER TABLE announcement_posts ADD COLUMN IF NOT EXISTS contact_refresh_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+      CREATE INDEX IF NOT EXISTS recruitment_contact_refresh_pending_idx
+        ON announcement_posts(contact_refresh_at) WHERE contact_refresh_state='pending' AND status='published' AND kind='recruitment';
       CREATE TABLE IF NOT EXISTS announcement_applications (
         application_id BIGSERIAL PRIMARY KEY,
         announcement_id BIGINT NOT NULL REFERENCES announcement_posts(announcement_id),
