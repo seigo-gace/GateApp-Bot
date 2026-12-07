@@ -6,6 +6,7 @@ import {backfillRecruitmentCards} from "../src/services/recruitmentCardBackfill.
 import {renderRecruitmentPreview,renderRecruitmentCard,type RecruitmentInput} from "../src/services/recruitmentCompose.js";
 import {resolveRecruitmentPanel} from "../src/services/recruitmentPublicView.js";
 import {runMigrations} from "../src/db/migrate.js";
+import {applyPublishedRecruitmentEdit,deletePublishedRecruitment} from "../src/services/recruitmentPublishedEdit.js";
 import {pool,closePool,configureGaybbsDatabaseWaits} from "../src/db/index.js";
 import {submitApplication,decideApplication} from "../src/services/announcementApplications.js";
 import {updateRoomState,changeRoomVisibility} from "../src/services/roomLifecycle.js";
@@ -853,6 +854,59 @@ try{
  assert.equal((await backfillRecruitmentCards(legacyTelegram,false)).updatedReceipts,0);
  assert.equal(migrated,1);
  console.log("GAYBBS_DB_RECRUITMENT_BACKFILL_SAME_MESSAGE_ID_AND_VIEW=PASS");
+ // Use the existing migrated public receipt to test edit/no-effect/uncertain
+ // outcomes. No real Telegram operations or third-party records.
+ const recruitmentOwner=991821,sourceId=Number(legacyId);
+ const recruitmentState=async()=> (await pool.query("SELECT status,revision,text,conditions FROM announcement_posts WHERE announcement_id=$1",[sourceId])).rows[0]!;
+ const priorState=await recruitmentState();
+ const nextRecruitment={...legacyInput,purposeCodes:["サシ"],body:"CI changed body"};
+ let editCalls=0;
+ const editBot={getChat:async(id:number)=>({id,username:"ci_recruitment_owner"}),
+  editMessageText:async()=>{editCalls++;return true;},
+  sendMessage:async()=>{throw Error("RECRUITMENT_EDIT_MUST_NOT_SEND");}} as unknown as Telegram;
+ await pool.query("UPDATE announcement_posts SET conditions=jsonb_set(conditions,'{viewToken}','\"invalid\"'::jsonb) WHERE announcement_id=$1",[sourceId]);
+ await assert.rejects(applyPublishedRecruitmentEdit(editBot,recruitmentOwner,sourceId,Number(priorState.revision),nextRecruitment),/RECRUITMENT_VIEW_TOKEN_INVALID/);
+ assert.equal((await recruitmentState()).status,"published");
+ assert.equal((await recruitmentState()).revision,priorState.revision);
+ assert.equal(editCalls,0);
+ await pool.query("UPDATE announcement_posts SET conditions=$2::jsonb WHERE announcement_id=$1",[sourceId,JSON.stringify(priorState.conditions)]);
+ const updatedRecruitment=await applyPublishedRecruitmentEdit(editBot,recruitmentOwner,sourceId,Number(priorState.revision),nextRecruitment);
+ assert.equal(updatedRecruitment.messageId,987654);
+ assert.equal(editCalls,1);
+ // The exact same rendered card and buttons need no Telegram edit even when JSONB reorders keys.
+ const unchangedRecruitment=await applyPublishedRecruitmentEdit(editBot,recruitmentOwner,sourceId,updatedRecruitment.sourceRevision,nextRecruitment);
+ assert.equal(editCalls,1);
+ assert.equal((await recruitmentState()).status,"published");
+ const ambiguousEdit={getChat:async(id:number)=>({id,username:"ci_recruitment_owner"}),
+  editMessageText:async()=>{editCalls++;throw Error("ETIMEDOUT");}} as unknown as Telegram;
+ await assert.rejects(applyPublishedRecruitmentEdit(ambiguousEdit,recruitmentOwner,sourceId,unchangedRecruitment.sourceRevision,{...nextRecruitment,body:"uncertain"}),/ETIMEDOUT/);
+ assert.equal((await recruitmentState()).status,"sync_error");
+ assert.equal((await recruitmentState()).text,nextRecruitment.body);
+ assert.equal(editCalls,2);
+ console.log("RECRUITMENT_EDIT_PRE_EFFECT_AND_UNCERTAIN_STATE=PASS");
+ // Synthetic fixture only: simulate the receipt being altered while a delete
+ // is in flight. A confirmed source cancellation must not survive a missing ACK.
+ await pool.query("UPDATE announcement_posts SET status='published' WHERE announcement_id=$1",[sourceId]);
+ let deleteCalls=0;
+ const changedReceiptBot={deleteMessage:async(chatId:number,messageId:number)=>{
+  assert.equal(chatId,-1002373696859);assert.equal(messageId,987654);deleteCalls++;
+  await pool.query("UPDATE posting_deliveries SET status='needs_reconcile' WHERE source_type='announcement' AND source_id=$1",[legacyId]);
+  return true;
+ }} as unknown as Telegram;
+ await assert.rejects(deletePublishedRecruitment(changedReceiptBot,recruitmentOwner,sourceId),/RECRUITMENT_DELETE_RECEIPT_STALE/);
+ assert.equal((await recruitmentState()).status,"sync_error");
+ assert.equal(deleteCalls,1);
+ // Fresh isolated fixture reset, never a production recovery action.
+ await pool.query("UPDATE posting_deliveries SET status='sent' WHERE source_type='announcement' AND source_id=$1",[legacyId]);
+ await pool.query("UPDATE announcement_posts SET status='published' WHERE announcement_id=$1",[sourceId]);
+ const confirmedDeleteBot={deleteMessage:async(chatId:number,messageId:number)=>{
+  assert.equal(chatId,-1002373696859);assert.equal(messageId,987654);deleteCalls++;return true;
+ }} as unknown as Telegram;
+ await deletePublishedRecruitment(confirmedDeleteBot,recruitmentOwner,sourceId);
+ assert.equal((await recruitmentState()).status,"cancelled");
+ assert.equal((await pool.query("SELECT status FROM posting_deliveries WHERE source_type='announcement' AND source_id=$1",[legacyId])).rows[0].status,"deleted");
+ assert.equal(deleteCalls,2);
+ console.log("RECRUITMENT_DELETE_EXACT_ACK=PASS");
  // Actual L0 search callback + isolated database + shared search wizard.
  const guideActions:Array<{pattern:RegExp;handler:Function}>=[];
  registerStartlessNavigationHandlers({action(pattern:RegExp,handler:Function){guideActions.push({pattern,handler});}} as any);

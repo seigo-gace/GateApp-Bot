@@ -16,6 +16,16 @@ export type PublishedRecruitment={
  snapshot:ProfileBasicDraft|null;
 };
 const validId=(v:number)=>Number.isSafeInteger(v)&&v>0;
+/** PostgreSQL JSONB may reorder object keys; the actual ordered button rows,
+ * labels, callback/URL/copy targets and styles determine equality. */
+function sameRecruitmentButtons(a:unknown,b:unknown):boolean{
+ const canonical=(value:unknown)=>{
+  if(!Array.isArray(value))return null;
+  return value.map(row=>Array.isArray(row)?row.map(x=>x&&typeof x==="object"?
+   [x.text,x.url??null,x.callback_data??null,x.copy_text?.text??null,x.style??null]:null):null);
+ };
+ return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+}
 export async function loadPublishedRecruitment(owner:number,sourceId:number):Promise<PublishedRecruitment>{
  if(!validId(owner)||!validId(sourceId))throw Error("RECRUITMENT_PUBLICATION_INVALID");
  const r=await pool.query(
@@ -62,6 +72,8 @@ export async function applyPublishedRecruitmentEdit(
   " AND status='published' AND revision=$3 RETURNING announcement_id",
   [sourceId,owner,expectedRevision]);
  if(claim.rows.length!==1)throw Error("RECRUITMENT_EDIT_CONFLICT");
+ let attemptedTelegram=false;
+ let receiptVerified=false;
  try{
   const receipt=await pool.query(
    "SELECT delivery_id,inline_buttons,rendered_text FROM posting_deliveries"+
@@ -70,12 +82,14 @@ export async function applyPublishedRecruitmentEdit(
    " ORDER BY delivery_id DESC LIMIT 1",
    [String(sourceId),owner,publication.messageId,publication.topicId]);
   if(receipt.rows.length!==1)throw Error("RECRUITMENT_DELIVERY_STALE");
+  receiptVerified=true;
   const token=await ensureRecruitmentViewToken(owner,sourceId);
   const buttons=recruitmentViewRows(token,username);
   // Compare the whole presentation, not just text; a media-only edit must
   // still advance the publication snapshot used by the panel.
   if(receipt.rows[0].rendered_text!==rendered||
-     JSON.stringify(receipt.rows[0].inline_buttons??[])!==JSON.stringify(buttons)){
+     !sameRecruitmentButtons(receipt.rows[0].inline_buttons??[],buttons)){
+   attemptedTelegram=true;
    await createTelegramDispatcher(telegram).revise(
     {chatId:publication.chatId,threadId:publication.threadId},
     publication.messageId,{text:rendered,parseMode:"HTML",buttons});
@@ -107,10 +121,13 @@ export async function applyPublishedRecruitmentEdit(
   }catch(e){await cx.query("ROLLBACK");throw e;}finally{cx.release();}
   return {...publication,sourceRevision:expectedRevision+1,input,snapshot};
  }catch(e){
+  // If the exact old sent receipt was verified and no Telegram mutation
+  // was attempted, the existing publication is unchanged. Do not strand it
+  // in sync_error. Any attempted/uncertain remote mutation still requires readback.
   await pool.query(
-   "UPDATE announcement_posts SET status='sync_error',updated_at=NOW()"+
-   " WHERE announcement_id=$1 AND owner_user_id=$2 AND status='publishing'",
-   [sourceId,owner]).catch(()=>{});
+   "UPDATE announcement_posts SET status=$4,updated_at=NOW()"+
+   " WHERE announcement_id=$1 AND owner_user_id=$2 AND revision=$3 AND status='publishing'",
+   [sourceId,owner,expectedRevision,receiptVerified&&!attemptedTelegram?"published":"sync_error"]).catch(()=>{});
   throw e;
  }
 }
@@ -127,7 +144,7 @@ export async function deletePublishedRecruitment(
  const claim=await pool.query(
   "UPDATE announcement_posts SET status='publishing',updated_at=NOW()"+
   " WHERE announcement_id=$1 AND owner_user_id=$2 AND kind='recruitment' AND room_id IS NULL"+
-  " AND status='published' RETURNING announcement_id",[sourceId,owner]);
+  " AND status='published' AND revision=$3 RETURNING announcement_id",[sourceId,owner,post.sourceRevision]);
  if(claim.rows.length!==1)throw Error("RECRUITMENT_DELETE_CONFLICT");
  try{
   await createTelegramDispatcher(telegram).cancel(
@@ -138,20 +155,21 @@ export async function deletePublishedRecruitment(
    const updated=await cx.query(
     "UPDATE announcement_posts SET status='cancelled',accept_applications=FALSE,"+
     " updated_at=NOW() WHERE announcement_id=$1 AND owner_user_id=$2"+
-    " AND status='publishing' RETURNING announcement_id",[sourceId,owner]);
+    " AND status='publishing' AND revision=$3 RETURNING announcement_id",[sourceId,owner,post.sourceRevision]);
    if(updated.rows.length!==1)throw Error("RECRUITMENT_DELETE_SYNC_CONFLICT");
-   await cx.query(
+   const receipt=await cx.query(
     "UPDATE posting_deliveries SET status='deleted',updated_at=NOW()"+
     " WHERE source_type='announcement' AND source_id=$1 AND owner_user_id=$2"+
-    " AND telegram_message_id=$3 AND status='sent'",
-    [String(sourceId),owner,post.messageId]);
+    " AND telegram_message_id=$3 AND posting_topic_id=$4 AND status='sent' RETURNING delivery_id",
+    [String(sourceId),owner,post.messageId,post.topicId]);
+   if(receipt.rows.length!==1)throw Error("RECRUITMENT_DELETE_RECEIPT_STALE");
    await cx.query("COMMIT");
   }catch(e){await cx.query("ROLLBACK");throw e;}finally{cx.release();}
  }catch(e){
   await pool.query(
    "UPDATE announcement_posts SET status='sync_error',updated_at=NOW()"+
-   " WHERE announcement_id=$1 AND owner_user_id=$2 AND status='publishing'",
-   [sourceId,owner]).catch(()=>{});
+   " WHERE announcement_id=$1 AND owner_user_id=$2 AND revision=$3 AND status='publishing'",
+   [sourceId,owner,post.sourceRevision]).catch(()=>{});
   throw e;
  }
 }
