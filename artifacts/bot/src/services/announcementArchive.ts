@@ -5,7 +5,7 @@
  */
 import type {Telegram} from "telegraf";
 import {pool} from "../db/index.js";
-import {publicationAnchorKind} from "./telegramDispatcher.js";
+import {publicationAnchorKind,assertOriginalEditReceipt,telegramEditAlreadyMatches} from "./telegramDispatcher.js";
 export type AnnouncementArchiveState="closed"|"cancelled"|"finished"|"expired";
 export function archiveAnnouncementText(original:string,kind:string,state:AnnouncementArchiveState):string{
  if(!original.trim()||original.length>3700)throw new Error("ARCHIVE_BODY_INVALID");
@@ -59,7 +59,7 @@ export async function archiveNextTerminalAnnouncement(telegram:Telegram):Promise
        -- Recruitment has no Master-approved automatic close/expiry policy.
        AND a.kind <> 'recruitment'
        AND (a.status IN ('closed','cancelled','finished')
-         OR (a.expires_at IS NOT NULL AND a.expires_at<=NOW()))
+         OR (a.status IN ('published','filled') AND a.expires_at IS NOT NULL AND a.expires_at<=NOW()))
      ORDER BY d.delivery_id LIMIT 1 FOR UPDATE OF d SKIP LOCKED`);
   if(!result.rows.length){await client.query("COMMIT");return null;}
   const row=result.rows[0];
@@ -90,8 +90,16 @@ export async function archiveNextTerminalAnnouncement(telegram:Telegram):Promise
  try{
   const text=archiveAnnouncementText(job.text,job.kind,job.state);
   const extra={parse_mode:"HTML" as const,reply_markup:{inline_keyboard:[]}};
-  if(job.anchor==="caption")await telegram.editMessageCaption(job.chatId,job.messageId,undefined,text,extra);
-  else await telegram.editMessageText(job.chatId,job.messageId,undefined,text,extra);
+  // Never truncate the original body or republish a media post to fit.
+  if(job.anchor==="caption"&&text.length>1024)throw Error("ARCHIVE_CAPTION_TOO_LONG");
+  try{
+   const ack=job.anchor==="caption"?
+    await telegram.editMessageCaption(job.chatId,job.messageId,undefined,text,extra):
+    await telegram.editMessageText(job.chatId,job.messageId,undefined,text,extra);
+   assertOriginalEditReceipt(ack,job.chatId,job.messageId);
+  }catch(e){
+   if(!telegramEditAlreadyMatches(e))throw e;
+  }
   const ack=await pool.query(
    `UPDATE posting_deliveries SET status='archived',inline_buttons=NULL,
       updated_at=NOW() WHERE delivery_id=$1 AND status='needs_reconcile'

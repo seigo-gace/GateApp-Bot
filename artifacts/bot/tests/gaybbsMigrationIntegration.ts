@@ -439,10 +439,10 @@ try{
  const announcedEdits:Array<{messageId:number;text:string;method?:string}>=[];
  const archiveBot={
   editMessageText:async(_chat:number,messageId:number,_inline:unknown,text:string)=>{
-   announcedEdits.push({messageId,text});return {message_id:messageId};
+   announcedEdits.push({messageId,text});return {message_id:messageId,chat:{id:_chat}};
   },
   editMessageCaption:async(_chat:number,messageId:number,_inline:unknown,text:string)=>{
-   announcedEdits.push({messageId,text,method:"caption"});return {message_id:messageId};
+   announcedEdits.push({messageId,text,method:"caption"});return {message_id:messageId,chat:{id:_chat}};
   },
   deleteMessage:async()=>{throw new Error("HISTORY_POST_DELETE_FORBIDDEN")},
   sendMessage:async()=>{throw new Error("DUPLICATE_POST_FORBIDDEN")},
@@ -518,8 +518,32 @@ try{
    assert.equal(actual.text,body+"\\n状態：📌 掲載終了".replace("\\n","\n"));
   }
  }
+ // An expired but actively publishing source must not be archived.
+ const addArchiveDebug=async(key:string,status:string,body:string,media:unknown[],msg:number)=>{
+  const source=await pool.query(`INSERT INTO announcement_posts(request_key,owner_user_id,kind,text,status,conditions,expires_at)
+   VALUES($1,888001,'announcement',$2,$3,$4::jsonb,NOW()-INTERVAL '1 minute') RETURNING announcement_id`,
+   [key,body,status,JSON.stringify({media})]);
+  await pool.query(`INSERT INTO posting_deliveries(source_type,source_id,owner_user_id,source_revision,posting_topic_id,
+   operation_key,status,telegram_message_id,telegram_message_ids,rendered_text)
+   VALUES('announcement',$1,888001,1,$2,$3,'sent',$4,$5::jsonb,$6)`,
+   [String(source.rows[0].announcement_id),topic.rows[0].topic_id,key,msg,JSON.stringify([msg]),body]);
+ };
+ await addArchiveDebug("debug-archive-publishing","publishing","公開処理中",[],6790);
+ await addArchiveDebug("debug-archive-overlong","closed","長".repeat(1024),[{kind:"photo",fileId:"fixture"}],6791);
+ await addArchiveDebug("debug-archive-wrong-ack","closed","確認失敗",[],6792);
+ await addArchiveDebug("debug-archive-noop","closed","既に終了",[],6793);
+ const beforeDebug=announcedEdits.length;
+ assert.equal((await archiveNextTerminalAnnouncement(archiveBot))?.status,"needs_reconcile");
+ assert.equal(announcedEdits.length,beforeDebug,"caption overflow must not call Telegram");
+ const wrongAck={...archiveBot,editMessageText:async()=>({message_id:9999,chat:{id:-1002373696859}})} as unknown as Telegram;
+ assert.equal((await archiveNextTerminalAnnouncement(wrongAck))?.status,"needs_reconcile");
+ const noopArchive={...archiveBot,editMessageText:async()=>{throw {response:{error_code:400,description:"Bad Request: message is not modified"}};}} as unknown as Telegram;
+ assert.equal((await archiveNextTerminalAnnouncement(noopArchive))?.status,"archived");
+ assert.equal(await archiveNextTerminalAnnouncement(archiveBot),null);
+ assert.equal((await pool.query("SELECT status FROM posting_deliveries WHERE operation_key='debug-archive-publishing'")).rows[0].status,"sent");
  delete process.env.GAYBBS_ANNOUNCEMENT_ARCHIVE_ENABLED;
  console.log("GAYBBS_DB_ARCHIVE_ORIGINAL_TEXT_CAPTION_AND_UNKNOWN_RECEIPT=PASS");
+ console.log("ARCHIVE_INFLIGHT_CAPTION_OVERFLOW_AND_ACK_DEBUG=PASS");
  // Obsolete draft purging is bounded; a live draft is never removed.
  await pool.query(
   `INSERT INTO public_post_drafts(owner_user_id,module,step,data,updated_at)
@@ -545,7 +569,7 @@ try{
  const historicalBot={
   editMessageText:async(chatId:number,messageId:number,_inline:unknown,
     text:string,_options:unknown)=>{
-   edits.push({chatId,messageId,text});return {message_id:messageId};
+   edits.push({chatId,messageId,text});return {message_id:messageId,chat:{id:chatId}};
   },
   deleteMessage:async()=>{throw new Error("HISTORY_DELETE_FORBIDDEN")},
   sendMessage:async()=>{throw new Error("DUPLICATE_PUBLIC_POST_FORBIDDEN")},
@@ -627,6 +651,15 @@ try{
  assert.equal(fullEdit.rows.length,1,
   "filled Announcement must queue existing message edit");
  console.log("GAYBBS_DB_FILLED_RECRUITMENT_ROOM_STATUS=PASS");
+ // Malformed first row must be quarantined rather than rolling back forever.
+ await pool.query("UPDATE posting_deliveries SET inline_buttons='{}'::jsonb WHERE operation_key='db-room-filled-message'");
+ process.env.GAYBBS_ROOM_STATUS_EDIT_ENABLED="enabled";
+ const badRoomEdit=await updateNextRoomStatusMessage(historicalBot);
+ assert.equal(badRoomEdit?.state,"needs_reconcile");
+ assert.equal((await pool.query("SELECT state FROM room_status_message_edits WHERE room_event_id=$1",[fullStarted.eventId])).rows[0].state,"needs_reconcile");
+ assert.equal(edits.length,1,"invalid keyboard must never mutate Telegram");
+ delete process.env.GAYBBS_ROOM_STATUS_EDIT_ENABLED;
+ console.log("ROOM_MALFORMED_QUEUE_ITEM_ISOLATED=PASS");
  // Six-function shared DM: one text input has exactly one most-recent owner.
  // Older drafts are retained for explicit resume, but cannot steal a reply.
  await pool.query(
