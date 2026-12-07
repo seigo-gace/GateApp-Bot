@@ -38,26 +38,40 @@ export async function findPublicSearchHits(filters:SearchFilters,offset:number,l
   return {hits:[],hasNext:false};
  let rows:Record<string,unknown>[];
  if(f.kind==="profile"){
-  const r=await pool.query(`SELECT p.nickname,p.age,p.position,p.region,p.area,p.body,
-   pub.chat_id,pub.message_id FROM profiles p
-   JOIN LATERAL (SELECT chat_id,message_id FROM profile_publications
-    WHERE owner_user_id=p.owner_user_id AND status='published' AND message_id IS NOT NULL
-     AND chat_id=ANY($7::bigint[])
-    ORDER BY updated_at DESC LIMIT 1) pub ON TRUE
+  const r=await pool.query(`SELECT pub.snapshot->>'nickname' AS nickname,
+   pub.snapshot->>'age' AS age,pub.snapshot->>'position' AS position,
+   pub.snapshot->>'region' AS region,pub.snapshot->>'area' AS area,
+   pub.snapshot->>'body' AS body,pub.chat_id,pub.message_id
+   FROM profiles p
+   JOIN LATERAL (
+    SELECT pp.chat_id,pp.message_id,pp.public_snapshot AS snapshot,pp.updated_at
+    FROM profile_publications pp
+    WHERE pp.owner_user_id=p.owner_user_id AND pp.status='published'
+     AND pp.message_id IS NOT NULL AND pp.synced_revision>0
+     AND jsonb_typeof(pp.public_snapshot)='object'
+     AND pp.chat_id=ANY($7::bigint[])
+     AND EXISTS(SELECT 1 FROM posting_topics t WHERE t.chat_id=pp.chat_id
+       AND t.message_thread_id=pp.thread_id AND t.purpose='profile'
+       AND t.enabled=TRUE AND t.verified_at IS NOT NULL AND t.verified_by IS NOT NULL)
+    ORDER BY pp.updated_at DESC,pp.chat_id,pp.thread_id LIMIT 1
+   ) pub ON TRUE
    WHERE p.status='published'
-    AND ($1::text IS NULL OR p.region=$1)
-    AND ($2::text IS NULL OR p.position=$2)
-    AND ($3::text='' OR p.nickname ILIKE '%'||$3||'%' OR p.area ILIKE '%'||$3||'%')
-    AND ($4::text IS NULL OR EXISTS(SELECT 1 FROM profile_tags t
-       WHERE t.owner_user_id=p.owner_user_id AND t.purpose='like' AND t.tag=$4))
-    AND p.age BETWEEN COALESCE($8::int,18) AND COALESCE($9::int,89)
-    AND ($10::text IS NULL OR p.hair=$10)
-    AND ($11::text IS NULL OR p.body=$11)
-    AND ($12::text IS NULL OR EXISTS(SELECT 1 FROM profile_tags x
-       WHERE x.owner_user_id=p.owner_user_id AND x.purpose='like' AND x.category=$12 AND x.tag=$13))
-    AND ($14::text IS NULL OR EXISTS(SELECT 1 FROM profile_tags y
-       WHERE y.owner_user_id=p.owner_user_id AND y.purpose='love' AND y.category=$14 AND y.tag=$15))
-   ORDER BY p.updated_at DESC,p.owner_user_id DESC LIMIT $5 OFFSET $6`,
+    AND NULLIF(BTRIM(pub.snapshot->>'nickname'),'') IS NOT NULL
+    AND NULLIF(pub.snapshot->>'position','') IS NOT NULL
+    AND ($1::text IS NULL OR pub.snapshot->>'region'=$1)
+    AND ($2::text IS NULL OR pub.snapshot->>'position'=$2)
+    AND ($3::text='' OR pub.snapshot->>'nickname' ILIKE '%'||$3||'%'
+      OR pub.snapshot->>'area' ILIKE '%'||$3||'%')
+    AND ($4::text IS NULL OR pub.snapshot->'purposeCodes' @> jsonb_build_array($4::text))
+    AND (CASE WHEN pub.snapshot->>'age' ~ '^[0-9]{2}$'
+      THEN (pub.snapshot->>'age')::int END) BETWEEN COALESCE($8::int,18) AND COALESCE($9::int,89)
+    AND ($10::text IS NULL OR pub.snapshot->>'hair'=$10)
+    AND ($11::text IS NULL OR pub.snapshot->>'body'=$11)
+    AND ($12::text IS NULL OR pub.snapshot->'likeTags' @>
+      jsonb_build_array(jsonb_build_object('category',$12::text,'tag',$13::text)))
+    AND ($14::text IS NULL OR pub.snapshot->'loveTags' @>
+      jsonb_build_array(jsonb_build_object('category',$14::text,'tag',$15::text)))
+   ORDER BY pub.updated_at DESC,p.owner_user_id DESC LIMIT $5 OFFSET $6`,
    [f.region,f.position,f.keyword,f.purpose,limit+1,offset,allowedChats,
     f.ageMin,f.ageMax,f.hair,f.body,f.like?.category??null,f.like?.tag??null,
     f.love?.category??null,f.love?.tag??null]);rows=r.rows;
