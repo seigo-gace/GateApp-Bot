@@ -69,6 +69,18 @@ function verifyButtons(value:unknown):Button[][]{
  });
 }
 
+/** Keep the adopted LIVE entry during non-lifecycle edits. The stored
+ * keyboard contains canonical URL rows, not rendered callback payloads. */
+export function roomStatusButtons(current:Button[][],kind:PublicRoomStatus,sourceStatus:string,joinToken?:string|null):Button[][]{
+ if(kind==="finished"||kind==="cancelled")return [];
+ if(sourceStatus==="live"&&(kind==="started"||kind==="details_changed"||kind==="visibility_changed")){
+  if(!joinToken)throw Error("ROOM_LIVE_JOIN_LINK_MISSING");
+  const url=roomJoinUrl(joinToken);
+  const withoutJoin=current.flat().filter(button=>!button.text.includes("参加する")&&!button.text.includes("募集者へ連絡"));
+  return transitionRoomPublicButtons([[...withoutJoin,{text:"🎥 参加する",url}]],"live");
+ }
+ return transitionRoomPublicButtons(current,"scheduled");
+}
 /** Resolve a verified Bot API no-op without replaying a message or guessing. */
 export function roomTelegramMessageAlreadyMatches(error:unknown):boolean{
  if(!error||typeof error!=="object"||!("response" in error))return false;
@@ -184,18 +196,7 @@ export async function updateNextRoomStatusMessage(telegram:Telegram):Promise<{
   }
   item={editId,eventId,deliveryId,chatId,messageId,original:String(r.rendered_text),
    kind:r.kind as PublicRoomStatus,
-   buttons:terminal?[]:(()=>{
-     const current=verifyButtons(r.inline_buttons);
-     // A scheduled card must acquire its join link only upon confirmed LIVE.
-     if(r.kind==="started"&&r.current_room_status==="live"){
-      if(!r.join_token)throw Error("ROOM_LIVE_JOIN_LINK_MISSING");
-      const url=roomJoinUrl(String(r.join_token));
-      const withoutJoin=current.flat().filter((button:Button)=>
-       !button.text.includes("参加する")&&!button.text.includes("募集者へ連絡"));
-      return transitionRoomPublicButtons([[...withoutJoin,{text:"🎥 参加する",url}]],"live");
-     }
-     return transitionRoomPublicButtons(current,"scheduled");
-    })(),
+   buttons:terminal?[]:roomStatusButtons(verifyButtons(r.inline_buttons),r.kind as PublicRoomStatus,String(r.current_room_status),r.join_token==null?null:String(r.join_token)),
    details:r.kind==="details_changed"?{title:String(r.room_title),description:String(r.room_description)}:undefined};
   await c.query(
    `UPDATE room_status_message_edits SET state='sending',updated_at=NOW()
@@ -229,8 +230,8 @@ export async function updateNextRoomStatusMessage(telegram:Telegram):Promise<{
   try{
    await cx.query("BEGIN");
    const save=await cx.query(
-    "UPDATE posting_deliveries SET rendered_text=$3,updated_at=NOW() WHERE delivery_id=$1 AND telegram_message_id=$2 AND status='sent' RETURNING delivery_id",
-    [item.deliveryId,item.messageId,rendered]);
+    "UPDATE posting_deliveries SET rendered_text=$3,inline_buttons=$4::jsonb,updated_at=NOW() WHERE delivery_id=$1 AND telegram_message_id=$2 AND status='sent' RETURNING delivery_id",
+    [item.deliveryId,item.messageId,rendered,JSON.stringify(buttons)]);
    if(save.rows.length!==1)throw Error("ROOM_DELIVERY_CONTENT_STALE");
    const ack=await cx.query(
     "UPDATE room_status_message_edits SET state='confirmed',updated_at=NOW() WHERE edit_id=$1 AND state='sending' RETURNING edit_id",

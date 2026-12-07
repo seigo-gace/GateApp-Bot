@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {roomStatusMessage,roomBadge,roomTelegramMessageAlreadyMatches,roomTerminalMatchesSource,classifyRoomTelegramEditFailure} from "../src/services/roomPostStatus.js";
+import {roomStatusMessage,roomBadge,roomTelegramMessageAlreadyMatches,roomTerminalMatchesSource,classifyRoomTelegramEditFailure,roomStatusButtons} from "../src/services/roomPostStatus.js";
 
 test("Existing ROOM post switches badges without new Telegram messages",()=>{
  const text="🎬 ROOM：夜の交流会\n方式：Jitsi\n状態：準備完了";
@@ -69,4 +69,16 @@ test("Telegram rejected edits report only fixed non-sensitive failure classes",(
  }),"TELEGRAM_FORBIDDEN");
  assert.equal(classifyRoomTelegramEditFailure(new Error("user phone and group id")),
   "NO_TELEGRAM_RESPONSE");
+});
+
+test("LIVE detail edits retain exactly one existing join action; non-LIVE and terminal remove it",()=>{
+ const token="A".repeat(32);
+ const base=[[{text:"🪪 プロフを見る",url:"https://t.me/GayBBS_bot"}]];
+ const started=roomStatusButtons(base,"started","live",token);
+ assert.deepEqual(started,[[...base[0]!,{text:"🎥 参加する",url:"https://t.me/GayBBS_bot?start=j_"+token}]]);
+ assert.deepEqual(roomStatusButtons(started,"details_changed","live",token),started);
+ assert.deepEqual(roomStatusButtons(started,"visibility_changed","live",token),started);
+ assert.deepEqual(roomStatusButtons(started,"postponed","postponed",token),base);
+ assert.deepEqual(roomStatusButtons(started,"finished","finished",token),[]);
+ assert.throws(()=>roomStatusButtons(base,"details_changed","live",null),/ROOM_LIVE_JOIN_LINK_MISSING/);
 });

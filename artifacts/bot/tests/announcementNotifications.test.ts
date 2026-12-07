@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {renderAnnouncementNotification,roomApplicantNotificationKeyboard,normalizedApplicationId} from "../src/services/announcementNotifications.js";
+import {renderAnnouncementNotification,roomApplicantNotificationKeyboard,normalizedApplicationId,roomStartedNotificationKeyboard} from "../src/services/announcementNotifications.js";
 
 test("only adopted notification actions; user content and meeting URL never copied",()=>{
  const inputs=["submitted","accepted","held","declined",
@@ -72,4 +72,15 @@ test("submitted owner notice includes the Room applicant-list action as well as 
  assert.equal(rows[1]?.[0]?.text,"👥 応募者を見る");
  assert.equal("callback_data" in rows[1]![0]!&&rows[1]![0]!.callback_data,
   "room:published:applicants:15");
+});
+
+test("ROOM source-event kind supplies the existing join action, and details change is deliverable",()=>{
+ for(const payload of [{source:"room",kind:"started",roomId:123},{action:"started",roomId:123}]){
+  assert.deepEqual(roomStartedNotificationKeyboard(payload)?.reply_markup.inline_keyboard,[[{text:"🔗 ROOMへ参加",callback_data:"room:join:123"}]]);
+ }
+ for(const kind of ["finished","cancelled","details_changed","scheduled"]){
+  assert.equal(roomStartedNotificationKeyboard({source:"room",kind,roomId:123}),undefined);
+ }
+ assert.equal(roomStartedNotificationKeyboard({kind:"started",roomId:0}),undefined);
+ assert.equal(renderAnnouncementNotification({source:"room",kind:"details_changed",roomId:123}),"📝 募集内容を更新しました");
 });
