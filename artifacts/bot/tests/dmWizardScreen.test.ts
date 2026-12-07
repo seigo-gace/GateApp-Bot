@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {showWizardScreen,removeUserWizardInput,wizardEditFailureKind} from "../src/services/dmWizardScreen.js";
+import {showWizardScreen,removeUserWizardInput,wizardEditFailureKind,richWizardEditFailureKind} from "../src/services/dmWizardScreen.js";
 
 function telegramFixture() {
  const calls:Array<{kind:string;chatId:number;messageId?:number;text?:string}>=[];
@@ -69,4 +69,11 @@ test("uncertain edit error does not produce an extra DM screen",async()=>{
  assert.equal(wizardEditFailureKind(new Error("socket hang up")),"uncertain");
  assert.equal(wizardEditFailureKind(Error("400: Bad Request: message cannot be edited")),"rejected");
  assert.equal(wizardEditFailureKind(Error("400: Bad Request: message is not modified")),"unchanged");
+});
+
+test("Rich editor can replace a definitely rejected text/media conversion, not ambiguous or rate-limited edits",()=>{
+ assert.equal(richWizardEditFailureKind({response:{error_code:400,description:"Bad Request: rich message cannot replace this message"}}),"rejected");
+ assert.equal(richWizardEditFailureKind(Error("400: Bad Request: invalid Rich Message edit")),"rejected");
+ assert.equal(richWizardEditFailureKind({response:{error_code:400,description:"Bad Request: message is not modified"}}),"unchanged");
+ for(const error of [Error("ETIMEDOUT"),{response:{error_code:429,description:"Too Many Requests"}},{response:{error_code:403,description:"Forbidden"}},Error("socket hang up")])assert.equal(richWizardEditFailureKind(error),"uncertain");
 });

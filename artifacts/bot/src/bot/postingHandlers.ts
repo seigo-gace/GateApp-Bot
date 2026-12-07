@@ -28,7 +28,7 @@ import {makeApplicationLink,makeNoticeApplicationLink} from "../services/applica
 import {updateRoomState,updateRoomDetails} from "../services/roomLifecycle.js";
 import {reconcileRoomPublicCard} from "../services/roomPublicSync.js";
 import {loadRoomPublication,roomPublicationEditor,deletePublishedRoom,loadRoomDeletionTarget,terminalRoomDeletionKeyboard,recoverFullySentRoom,mayResumeRoomPublication,ensureImmediatePublishedRoomLive} from "../services/roomPublishedEditor.js";
-import {showWizardScreen,removeUserWizardInput,wizardEditFailureKind,type WizardKeyboard} from "../services/dmWizardScreen.js";
+import {showWizardScreen,removeUserWizardInput,wizardEditFailureKind,richWizardEditFailureKind,type WizardKeyboard} from "../services/dmWizardScreen.js";
 import {editMessageToDmPostingMenu} from "../services/dmPostingMenuRestore.js";
 import {showRecruitmentPublished,inputInstructions,showRecruitmentDestinationStep} from "./recruitmentHandlers.js";
 import {styledInlineButton as styledRecruitmentButton} from "../services/inlineButtonStyle.js";
@@ -494,16 +494,9 @@ async function showLinkRichPreview(telegram:Telegram,owner:number,d:EditorDraft)
     rich_message:rich,reply_markup:keyboard.reply_markup});
    return;
   }catch(error){
-   const reason=error instanceof Error?error.message:"";
-   if(/message is not modified/i.test(reason))return;
-   // Telegram may reject editing a plain-text DM message into a media-rich
-   // message with HTTP 400 even though a fresh sendRichMessage is valid.
-   // A definite 400 response has no ambiguous in-flight edit side effect.
-   const deterministicMediaEditReject=Boolean(d.data.media)&&
-    /\b400\b/.test(reason)&&/bad request/i.test(reason);
-   if(!/message can't be edited|there is no text in the message|message to edit not found/i.test(reason)&&
-      !deterministicMediaEditReject)
-    throw error;
+   const failure=richWizardEditFailureKind(error);
+   if(failure==="unchanged")return;
+   if(failure!=="rejected")throw error;
   }
  }
  let sent:any;
@@ -556,10 +549,9 @@ async function showLinkRichEditor(telegram:Telegram,owner:number,d:EditorDraft):
     rich_message:rich,reply_markup:keyboard.reply_markup});
    return;
   }catch(error){
-   const reason=error instanceof Error?error.message:"";
-   if(/message is not modified/i.test(reason))return;
-   if(!/message can't be edited|there is no text in the message|message to edit not found/i.test(reason))
-    throw error;
+   const failure=richWizardEditFailureKind(error);
+   if(failure==="unchanged")return;
+   if(failure!=="rejected")throw error;
   }
  }
  const sent=await raw.callApi("sendRichMessage",{chat_id:owner,rich_message:rich,reply_markup:keyboard.reply_markup});
@@ -2079,7 +2071,9 @@ export function registerPostingHandlers(bot:Telegraf):void{
      ...d.data,shareCode:receipt.code,linkSourceId:receipt.sourceId,
      linkEditingRegistered:false,linkEditorView:false,
     });
-    await ctx.answerCbQuery("登録しました");
+    // Registration is already durable; expired callback acknowledgements
+    // must not prevent showing the existing copy-code receipt.
+    await ctx.answerCbQuery("登録しました").catch(()=>undefined);
     await showLinkRichPreview(ctx.telegram,ctx.from.id,updated);
    }catch(error){
     const reason=error instanceof Error?error.message:"unknown";
