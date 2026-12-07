@@ -11,8 +11,15 @@ from datetime import datetime, timezone, timedelta
 from userbot_link_photo_caption_smoke import registered_copy_code
 
 def is_registered_receipt(message):
-    """Identify the adopted native copy receipt, including its icon."""
-    labels = [str(getattr(b, "text", "")) for row in (message.buttons or []) for b in row]
+    """Read the actual raw inline markup, not the SDK button projection.
+
+    Native copy buttons can be absent from Message.buttons even when Telegram
+    returned their real TL objects in reply_markup. Do not accept text alone.
+    """
+    markup = getattr(message, "reply_markup", None)
+    labels = [str(getattr(b, "text", ""))
+              for row in (getattr(markup, "rows", ()) or ())
+              for b in (getattr(row, "buttons", ()) or ())]
     return ("📋 登録コードをコピー" in labels and "編集" in labels
             and "新規作成" in labels)
 
@@ -148,9 +155,11 @@ async def _run(client, trace):
     preview=await latest(lambda m:"登録" in labels(m) and "キャンセル" in labels(m),mark)
     if not any("一番目" in name for name in labels(preview)):
         raise RuntimeError("LINK_RICH_REAL_URL_BUTTON_NOT_VISIBLE")
-    trace["stage"]="register"
+    trace["stage"]="register_click"
     mark=mk();await preview.click(text="登録")
+    trace["stage"]="register_receipt"
     receipt=await latest(is_registered_receipt,mark)
+    trace["stage"]="register_copy_payload"
     original_code=registered_copy_code(receipt)
     if not original_code:
         raise RuntimeError("LINK_RICH_RECEIPT_CODE_NOT_VISIBLE")
@@ -159,8 +168,9 @@ async def _run(client, trace):
     edit_preview=await latest(lambda m:"登録" in labels(m)
                               and "キャンセル" in labels(m)
                               and "一番目" in labels(m),mark)
-    trace["stage"]="registered_reregister"
+    trace["stage"]="registered_reregister_click"
     mark=mk();await edit_preview.click(text="登録")
+    trace["stage"]="registered_reregister_receipt"
     final=await latest(is_registered_receipt,mark)
     if registered_copy_code(final) != original_code:
         raise RuntimeError("LINK_RICH_REGISTERED_CODE_CHANGED")
@@ -180,6 +190,12 @@ async def run(client):
     except Exception as exc:
         kind=type(exc).__name__
         allowed={"ButtonDataInvalidError","MessageIdInvalidError",
-                 "MessageNotModifiedError","FloodWaitError"}
+                 "MessageNotModifiedError","FloodWaitError","RuntimeError",
+                 "TypeError","ValueError","AttributeError","TimeoutError",
+                 "TypeNotFoundError","BotResponseTimeoutError"}
+        safe_codes={"LINK_RICH_SCREEN_NOT_FOUND","LINK_RICH_RECEIPT_CODE_NOT_VISIBLE",
+                    "LINK_RICH_REGISTERED_CODE_CHANGED","LINK_RICH_REVISION_UNAVAILABLE",
+                    "LINK_RICH_REAL_URL_BUTTON_NOT_VISIBLE","LINK_RICH_DELETE_NOT_ACKNOWLEDGED"}
+        code=str(exc) if str(exc) in safe_codes else "UNCLASSIFIED"
         return {"status":"FAIL","stage":trace["stage"],
-                "error_class":kind if kind in allowed else "OTHER"}
+                "error_class":kind if kind in allowed else "OTHER","error":code}
