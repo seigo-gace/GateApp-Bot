@@ -10,13 +10,15 @@ import type { Telegram } from "telegraf";
 import * as targetRepo from "../repositories/targetRepo.js";
 import { getVerifiedTopic } from "./postingDelivery.js";
 import {bindGeneralAnnouncements} from "./tumblrGeneralRouting.js";
+import {campaignShareCode,registerCampaignLinkShare} from "./linkInlineShare.js";
+import {tumblrEntryUrl} from "./tumblrGateEntry.js";
 import { assertFeatureReleased, publishPost } from "./publishService.js";
 import { escapeProfileHtml } from "./profileCore.js";
 import { pool } from "../db/index.js";
 import { eligible, handleTumblrEntryBridge, type EntryBridgeInput, type EntryBridgeOutput } from "./tumblrGateEntry.js";
 
 export type TumblrBridgeInput = {
-  action: "authorize"|"member"|"publish"|"lookup"|"readback"|"bind_general"|"revise_campaign"|EntryBridgeInput["action"];
+  action: "authorize"|"member"|"publish"|"lookup"|"readback"|"bind_general"|"revise_campaign"|"campaign_share"|EntryBridgeInput["action"];
   destination: string;
   user_id?: string;
   operation_key?: string;
@@ -32,7 +34,7 @@ export type TumblrBridgeInput = {
 export type TumblrBridgeOutput = {
   verified?: boolean; authorized?: boolean; message_id?: string;
   inline_keyboard?: {text:string;url:string}[][];
-  destinations?:Record<string,string>; gate_topic_id?:string;
+  destinations?:Record<string,string>; gate_topic_id?:string; share_url?:string;
 } & EntryBridgeOutput;
 
 /** Only URL rows belong to this owner contract; never accept callback/copy actions. */
@@ -73,6 +75,20 @@ export async function handleTumblrBridge(
    throw new Error("BRIDGE_GROUP_UNVERIFIED");
  const entry=await handleTumblrEntryBridge(telegram,input,topicId,topic.chatId,group.target_id,ownerId);
  if(entry!==null)return entry;
+ if(input.action==="campaign_share"){
+   const link=input.link_id;
+   if(typeof link!=="string"||! /^[A-Za-z0-9_-]{24}$/.test(link)||typeof input.text!=="string"||!input.text.trim()||input.text.length>3500)throw Error("BRIDGE_CAMPAIGN_SHARE_INVALID");
+   await assertFeatureReleased("announcement");
+   const bound=await pool.query("SELECT 1 FROM tumblr_entry_links WHERE link_id=$1 AND posting_topic_id=$2 AND owner_user_id=$3 AND notification_only=FALSE",[link,topicId,ownerId]);
+   if(bound.rowCount!==1)throw Error("BRIDGE_LINK_CONFLICT");
+   const bot=await telegram.getMe();
+   const apply=tumblrEntryUrl(link,bot.username);
+   const code=campaignShareCode(link);
+   const share="https://t.me/"+bot.username+"?start=cs_"+code;
+   const receipt=await registerCampaignLinkShare(ownerId,link,{text:input.text,columns:1,buttons:[{label:"🎁 Telegramから応募する",url:apply},{label:"📢 キャンペーンを紹介する",url:share}]});
+   if(receipt.code!==code)throw Error("BRIDGE_CAMPAIGN_SHARE_INVALID");
+   return {verified:true,public_url:apply,share_url:share};
+ }
  if(input.action==="authorize"){
    await assertFeatureReleased("announcement");
    return {authorized:true};
