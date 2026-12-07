@@ -5,7 +5,7 @@
 import { createServer, type Server } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { timingSafeEqual,createHash } from "node:crypto";
-import {createTelegramDispatcher,sameTransportButtons} from "./telegramDispatcher.js";
+import {approvedCampaignEntities,createTelegramDispatcher,sameTransportButtons} from "./telegramDispatcher.js";
 import type { Telegram } from "telegraf";
 import * as targetRepo from "../repositories/targetRepo.js";
 import { getVerifiedTopic } from "./postingDelivery.js";
@@ -131,7 +131,7 @@ export async function handleTumblrBridge(
     if(!desired&&createHash("sha256").update(row.rendered_text??"","utf8").digest("hex")!==input.expected_digest)throw Error("BRIDGE_CAMPAIGN_REVISION_CONFLICT");
     // Same exact message and desired content; a definite already-matches response
     // reconciles an interrupted edit, never publishes another message.
-    await createTelegramDispatcher(telegram).revise({chatId:topic.chatId,threadId:topic.threadId},Number(input.message_id),{text:input.text,buttons},true);
+    await createTelegramDispatcher(telegram).revise({chatId:topic.chatId,threadId:topic.threadId},Number(input.message_id),{text:input.text,buttons,entities:approvedCampaignEntities(input.text)},true);
     const updated=await cx.query("UPDATE posting_deliveries SET rendered_text=$5,inline_buttons=$6::jsonb,updated_at=NOW() WHERE operation_key=$1 AND owner_user_id=$2 AND posting_topic_id=$3 AND telegram_message_id=$4 AND status='sent'",[...args,rendered,JSON.stringify(buttons)]);
     if(updated.rowCount!==1)throw Error("BRIDGE_CAMPAIGN_REVISION_STALE");
     await cx.query("COMMIT");return {verified:true,message_id:input.message_id,inline_keyboard:buttons};
