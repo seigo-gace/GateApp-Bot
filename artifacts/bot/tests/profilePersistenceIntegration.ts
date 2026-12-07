@@ -3,8 +3,8 @@ import {mkdtemp,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {pool} from "../src/db/index.js";
-import {putDraft,getDraft,getProfile,savePrivateDraft,recordProfilePublication,claimProfileRevisionUpdate} from "../src/services/profileRepository.js";
-import {makeProfileViewerButtons,resolvePublishedProfileView} from "../src/services/profilePublicView.js";
+import {putDraft,getDraft,getProfile,savePrivateDraft,recordProfilePublication,claimProfileRevisionUpdate,observeProfileUsername} from "../src/services/profileRepository.js";
+import {makeProfileViewerButtons,resolvePublishedProfileView,verifiedProfileContact} from "../src/services/profilePublicView.js";
 import {applyProfileKeyboardBackfill} from "../src/services/profileKeyboardBackfill.js";
 import {hidePublishedProfile} from "../src/services/profilePublicationControl.js";
 import {findPublicSearchHits} from "../src/services/searchRepository.js";
@@ -148,6 +148,25 @@ try{
   const retry=await applyProfileKeyboardBackfill(onlyMarkupTelegram,{limit:100});
   assert.equal(retry.selected,0,"no duplicate edits on published message");
   assert.equal(markupEdits,1);
+  // Identity changes are independent of the profile revision and approval.
+  const beforeIdentity=await getProfile(id);
+  const oldPublic=await resolvePublishedProfileView(token);
+  assert.ok(beforeIdentity&&oldPublic);
+  assert.equal(await observeProfileUsername(id,"new_owner_handle"),true);
+  assert.equal(await observeProfileUsername(id,"new_owner_handle"),false);
+  assert.deepEqual(await getProfile(id),{...beforeIdentity,username:"new_owner_handle"});
+  assert.deepEqual(await resolvePublishedProfileView(token),{...oldPublic,username:"new_owner_handle"});
+  assert.equal(await verifiedProfileContact({getChat:async()=>({id:id+1,type:"private",username:"wrong_person"})} as any,id),null);
+  assert.equal((await getProfile(id))?.username,"new_owner_handle");
+  assert.equal(await verifiedProfileContact({getChat:async()=>{throw Error("timeout")}} as any,id),null);
+  assert.equal((await getProfile(id))?.username,"new_owner_handle");
+  assert.equal(await verifiedProfileContact({getChat:async()=>({id,type:"private"})} as any,id),null);
+  assert.equal((await getProfile(id))?.username,null);
+  assert.equal(await observeProfileUsername(id,"test_user_123"),true);
+  assert.equal(await observeProfileUsername(id+1,"other_owner"),false);
+  await assert.rejects(observeProfileUsername(id,"https://t.me/wrong"),/PROFILE_USERNAME_INVALID/);
+  assert.deepEqual(await getProfile(id),beforeIdentity);
+  console.log("PROFILE_USERNAME_METADATA_ONLY_AND_FRESH_CONTACT=PASS");
 
   const find=async (filters:Partial<ReturnType<typeof initialSearchFilters>>={})=>
    (await findPublicSearchHits({...initialSearchFilters(),...filters},0,5,[-1009876543210])).hits;

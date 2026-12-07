@@ -1,7 +1,7 @@
 import {Markup,type Context,type Telegraf} from "telegraf";
 import {renderPublicProfile,escapeProfileHtml} from "../services/profileCore.js";
 import {LIKE_CATEGORIES} from "../services/profileLike.js";
-import {parseProfileViewerPayload,profileViewerUrl,resolvePublishedProfileView,resolvePublishedProfilePanel,profilePanelRows,
+import {parseProfileViewerPayload,profileViewerUrl,resolvePublishedProfileView,resolvePublishedProfilePanel,profilePanelRows,verifiedProfileContact,
  type ViewerPurpose} from "../services/profilePublicView.js";
 import type {SavedProfile} from "../services/profileRepository.js";
 import {PROFILE_ALBUM_LIMIT} from "../services/profileMedia.js";
@@ -187,7 +187,8 @@ export function registerPublicProfilePanelHandlers(bot:Telegraf):void{
    await resolvePublishedProfilePanel(token,ctx.chat.id,msg.message_id);
   if(!profile){await ctx.answerCbQuery("公開状態を確認できません");return;}
   const rich_message=profilePanelRich(profile,mode);
-  const reply_markup=profilePanelKeyboard(token,profile.username);
+  const username=await verifiedProfileContact(ctx.telegram,profile.ownerId);
+  const reply_markup=profilePanelKeyboard(token,username);
   const api=ctx.telegram as unknown as BotApiCaller;
   try{
    if(ephemeralId){

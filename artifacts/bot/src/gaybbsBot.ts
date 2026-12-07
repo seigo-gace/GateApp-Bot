@@ -13,6 +13,7 @@ import web_aGuide from "../assets/spoiler-guides/spoiler_ui_v3_04_Web_A.png";
 import web_kGuide from "../assets/spoiler-guides/spoiler_ui_v3_05_Web_K.png";
 import desktopGuide from "../assets/spoiler-guides/spoiler_ui_v3_06_Desktop.png";
 import { registerProfileHandlers } from "./bot/profileHandlers.js";
+import {observeProfileUsername} from "./services/profileRepository.js";
 import {registerStartlessNavigationHandlers} from "./bot/startlessNavigationHandlers.js";
 import {registerCompactProfileHandlers,startCompactProfileEditor,returnFromCompactAppearance} from "./bot/profileCompactHandlers.js";
 import {registerProfileViewerHandlers,startProfileViewer} from "./bot/profileViewerHandlers.js";
@@ -92,7 +93,13 @@ async function main():Promise<void>{
     query&&"inline_message_id" in query?query.inline_message_id:undefined;
    const key=query&&screen&&"data" in query?JSON.stringify([screen,query.data]):undefined;
    if(actor&&(query||(ctx.chat?.type==="private"&&ctx.updateType==="message"))){
-    await queue.execute(actor,key,async()=>{await next();},async()=>{
+    await queue.execute(actor,key,async()=>{
+     // Metadata-only observation; never block an existing operation on an
+     // identity observation failure, or use a username as an owner key.
+     if(ctx.from&&!ctx.from.is_bot)await observeProfileUsername(actor,ctx.from.username??null)
+      .catch(()=>console.warn("GAYBBS_PROFILE_IDENTITY_OBSERVE_FAILED"));
+     await next();
+    },async()=>{
      console.log("GAYBBS_DUPLICATE_CALLBACK_COALESCED");
      await ctx.answerCbQuery("処理中です。そのままお待ちください。").catch(()=>undefined);
     });

@@ -23,6 +23,17 @@ function ownerId(id: number): number {
   if (!Number.isSafeInteger(id) || id <= 0) throw new Error("INVALID_PROFILE_OWNER");
   return id;
 }
+/** Username is mutable identity metadata, not a profile content revision.
+ * An authenticated Telegram actor can update only its own existing record. */
+export async function observeProfileUsername(id:number,username:unknown):Promise<boolean>{
+ ownerId(id);
+ if(username!==null&&username!==undefined&&(typeof username!=="string"||!(/^[A-Za-z0-9_]{5,32}$/).test(username)))
+  throw Error("PROFILE_USERNAME_INVALID");
+ const result=await pool.query(
+  "UPDATE profiles SET username=$2 WHERE owner_user_id=$1 AND status IN ('private','published') AND username IS DISTINCT FROM $2 RETURNING owner_user_id",
+  [id,username??null]);
+ return result.rows.length===1;
+}
 /** Cancel only the active draft; never delete the saved profile. */
 export async function discardDraft(id: number, expectedRevision: number): Promise<boolean> {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) throw new Error("PROFILE_DRAFT_STALE");
