@@ -37,6 +37,15 @@ class MockClient:
 
 
 class NativeCopyReceiptTests(unittest.TestCase):
+    def test_rich_flow_matches_actual_icon_prefixed_receipt(self):
+        from userbot_link_rich_flow_smoke import is_registered_receipt
+        def receipt(*labels):
+            return SimpleNamespace(buttons=[[SimpleNamespace(text=x) for x in labels]])
+        self.assertTrue(is_registered_receipt(receipt("📋 登録コードをコピー", "戻る", "新規作成", "編集")))
+        self.assertFalse(is_registered_receipt(receipt("登録コードをコピー", "新規作成", "編集")))
+        self.assertFalse(is_registered_receipt(receipt("📋 登録コードをコピー", "編集")))
+        self.assertFalse(is_registered_receipt(receipt("登録", "キャンセル")))
+
     def test_copy_payload_without_rich_text_projection(self):
         from userbot_link_photo_caption_smoke import registered_copy_code
         code = "Abcdef123456ABCDEFxyz_--"

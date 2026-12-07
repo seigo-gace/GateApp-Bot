@@ -10,6 +10,12 @@ import re
 from datetime import datetime, timezone, timedelta
 from userbot_link_photo_caption_smoke import registered_copy_code
 
+def is_registered_receipt(message):
+    """Identify the adopted native copy receipt, including its icon."""
+    labels = [str(getattr(b, "text", "")) for row in (message.buttons or []) for b in row]
+    return ("📋 登録コードをコピー" in labels and "編集" in labels
+            and "新規作成" in labels)
+
 async def _run(client, trace):
     from telethon import functions
     bot=await client.get_entity("GayBBS_bot")
@@ -144,8 +150,7 @@ async def _run(client, trace):
         raise RuntimeError("LINK_RICH_REAL_URL_BUTTON_NOT_VISIBLE")
     trace["stage"]="register"
     mark=mk();await preview.click(text="登録")
-    receipt=await latest(lambda m:"登録コードをコピー" in labels(m)
-                         and "編集" in labels(m) and "新規作成" in labels(m),mark)
+    receipt=await latest(is_registered_receipt,mark)
     original_code=registered_copy_code(receipt)
     if not original_code:
         raise RuntimeError("LINK_RICH_RECEIPT_CODE_NOT_VISIBLE")
@@ -156,8 +161,7 @@ async def _run(client, trace):
                               and "一番目" in labels(m),mark)
     trace["stage"]="registered_reregister"
     mark=mk();await edit_preview.click(text="登録")
-    final=await latest(lambda m:"登録コードをコピー" in labels(m)
-                       and "編集" in labels(m),mark)
+    final=await latest(is_registered_receipt,mark)
     if registered_copy_code(final) != original_code:
         raise RuntimeError("LINK_RICH_REGISTERED_CODE_CHANGED")
     return {"status":"PASS","rich_add":True,"rich_delete":True,
