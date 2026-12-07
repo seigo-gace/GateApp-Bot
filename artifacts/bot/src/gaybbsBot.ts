@@ -135,7 +135,7 @@ async function main():Promise<void>{
    const post=await readLinkShare(ctx.from.id,code);
    if(!post){await ctx.reply("紹介用のキャンペーンを確認できません。");return;}
    const query="@GayBBS_bot "+code;
-   await ctx.reply("📢 キャンペーンを紹介しよう！\n\n投稿コード：\n"+query+"\n\n投稿方法\n1. 下のボタンで紹介先を選ぶか、投稿コードをコピーして紹介先の入力欄に貼り付けます。\n2. 表示されたキャンペーンを選んで送信します。\n応募・紹介ボタン付きで投稿できます。",{reply_markup:{inline_keyboard:[[{text:"📢 紹介先を選んで投稿する",switch_inline_query:code}],[{text:"投稿コードをコピー",copy_text:{text:query}}]]}});
+   await ctx.reply("📢 キャンペーンを紹介しよう！\n\n投稿コード：\n"+query+"\n\n投稿方法\n1. 下のボタンで紹介先を選ぶか、投稿コードをコピーして紹介先の入力欄に貼り付けます。\n2. 表示されたキャンペーンを選んで送信します。\n応募・紹介ボタン付きで投稿できます。",{reply_markup:{inline_keyboard:[[{text:"📢 紹介先を選んで投稿する",switch_inline_query:code}],[{text:"投稿コードをコピー",copy_text:{text:query}} as unknown as ReturnType<typeof Markup.button.url>]]}});
    return;
   }
   if(ctx.startPayload?.startsWith("tc_")){
