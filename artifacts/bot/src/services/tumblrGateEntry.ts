@@ -12,9 +12,11 @@ import {commonGayBbsApproval,startGayBbsAdmission} from "../modules/gaybbsApprov
 import {ADMISSION_BOARD_CHAT_IDS} from "../modules/gaybbsApproval/contract.js";
 
 export type EntryBridgeInput={
- action:"campaign_capabilities"|"entry_link"|"entry_events"|"entry_join_status"|"winner_dm"|"winner_readback"|"campaign_link_dm"|"campaign_status_dm"|"notification_link"|"notification_contact"|"notification_dm";
+ action:"campaign_capabilities"|"entry_link"|"entry_events"|"entry_join_status"|"winner_dm"|"winner_readback"|"campaign_link_dm"|"campaign_status_dm"|"notification_link"|"notification_contact"|"notification_dm"|"campaign_retire";
  destination:string;
  link_id?:string;
+ link_ids?:string[];
+ operation_keys?:string[];
  after?:string;
  include_revisits?:boolean;
  user_id?:string;
@@ -28,6 +30,9 @@ export type EntryBridgeOutput={
  account_link?:boolean;
  campaign_status?:boolean;
  notification_contact?:boolean;
+ retirement?:boolean;
+ retired_links?:number;
+ retired_operations?:number;
  recipient?:{user_id:string;username:string|null;opened_at:number};
  public_url?:string;
  events?:{seq:string;user_id:string;opened_at:number;username:string|null;revisit?:true}[];
@@ -70,7 +75,8 @@ export async function recordTumblrEntryVisit(link:string,user:number,before:stri
  const client=await pool.connect();
  try{
   await client.query("BEGIN");
-  await client.query("SELECT link_id FROM tumblr_entry_links WHERE link_id=$1 FOR UPDATE",[link]);
+  const active=await client.query("SELECT link_id FROM tumblr_entry_links WHERE link_id=$1 AND closed_at IS NULL FOR UPDATE",[link]);
+  if(active.rowCount!==1)throw Error("BRIDGE_LINK_CLOSED");
   const initial=await client.query("INSERT INTO tumblr_entry_visits(link_id,tg_user_id,initial_membership,tg_username,first_update_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT(link_id,tg_user_id) DO NOTHING RETURNING event_seq",[link,user,before,username,updateId]);
   if(initial.rowCount===0){
    await client.query("INSERT INTO tumblr_entry_revisits(link_id,tg_user_id,update_id,tg_username) SELECT link_id,tg_user_id,$3,$4 FROM tumblr_entry_visits WHERE link_id=$1 AND tg_user_id=$2 AND first_update_id IS DISTINCT FROM $3 ON CONFLICT(link_id,tg_user_id,update_id) DO NOTHING",[link,user,updateId,username]);
@@ -82,8 +88,9 @@ export async function handleTumblrEntryStart(ctx:Context,payload:string):Promise
  if(ctx.chat?.type!=="private"||!ctx.from)return;
  try{
   const link=parseTumblrEntryPayload(payload);
-  const row=(await pool.query("SELECT posting_topic_id,owner_user_id,notification_only FROM tumblr_entry_links WHERE link_id=$1",[link])).rows[0];
+  const row=(await pool.query("SELECT posting_topic_id,owner_user_id,notification_only,closed_at FROM tumblr_entry_links WHERE link_id=$1",[link])).rows[0];
   if(!row)throw Error("BRIDGE_LINK_INVALID");
+  if(row.closed_at){await ctx.reply("このキャンペーンの受付・結果確認期間は終了しました。");return;}
   const topic=await getVerifiedTopic(Number(row.posting_topic_id),"announcement");
   const group=await targetRepo.getTargetByChatId(topic.chatId);
   if(!group||group.target_type!=="entry_group"||String(group.owner_user_id)!==String(row.owner_user_id))
@@ -124,11 +131,43 @@ export function newJoinState(initial:unknown,prior:unknown,joined:unknown,curren
  if(typeof joined!=="string"||!recipientPattern.test(joined)||!current)return "pending";
  return "verified";
 }
+/** Retire only opaque campaign identifiers supplied by the authenticated owner.
+ * Preserve ordinary membership/approval records and anonymous replay tombstones.
+ */
+export async function retireCampaignRecords(topicId:number,ownerId:number,links:unknown,operations:unknown):Promise<EntryBridgeOutput&{verified:boolean}>{
+ if(!Array.isArray(links)||!Array.isArray(operations)||links.length+operations.length<1||links.length+operations.length>50||
+    links.some(x=>typeof x!=="string"||!linkPattern.test(x))||operations.some(x=>typeof x!=="string"||!eventPattern.test(x))||
+    new Set(links).size!==links.length||new Set(operations).size!==operations.length)throw Error("BRIDGE_RETIRE_INVALID");
+ const cx=await pool.connect();
+ try{
+  await cx.query("BEGIN");
+  for(const link of [...links].sort()){
+   await cx.query("INSERT INTO tumblr_entry_links(link_id,posting_topic_id,owner_user_id,closed_at) VALUES($1,$2,$3,NOW()) ON CONFLICT(link_id) DO NOTHING",[link,topicId,ownerId]);
+   const bound=await cx.query("SELECT link_id FROM tumblr_entry_links WHERE link_id=$1 AND posting_topic_id=$2 AND owner_user_id=$3 FOR UPDATE",[link,topicId,ownerId]);
+   if(bound.rowCount!==1)throw Error("BRIDGE_RETIRE_SCOPE");
+   await cx.query("UPDATE tumblr_entry_links SET closed_at=COALESCE(closed_at,NOW()) WHERE link_id=$1",[link]);
+   await cx.query("DELETE FROM tumblr_entry_revisits WHERE link_id=$1",[link]);
+   await cx.query("DELETE FROM tumblr_entry_visits WHERE link_id=$1",[link]);
+   await cx.query("UPDATE link_button_posts SET status='hidden',updated_at=NOW() WHERE request_key=$1 AND owner_user_id=$2 AND status='draft'",["campaign-share:"+link,ownerId]);
+  }
+  for(const op of [...operations].sort()){
+   const result=await cx.query(`INSERT INTO tumblr_dm_deliveries(operation_key,posting_topic_id,owner_user_id,recipient_user_id,payload_digest,state,retired_at)
+    VALUES($1,$2,$3,NULL,'retired','needs_reconcile',NOW()) ON CONFLICT(operation_key) DO UPDATE SET
+    recipient_user_id=NULL,message_id=NULL,payload_digest='retired',state='needs_reconcile',retired_at=COALESCE(tumblr_dm_deliveries.retired_at,NOW())
+    WHERE tumblr_dm_deliveries.posting_topic_id=$2 AND tumblr_dm_deliveries.owner_user_id=$3
+      AND (tumblr_dm_deliveries.state<>'sending' OR tumblr_dm_deliveries.updated_at<NOW()-INTERVAL '5 minutes') RETURNING operation_key`,[op,topicId,ownerId]);
+   if(result.rowCount!==1)throw Error("BRIDGE_RETIRE_SCOPE_OR_INFLIGHT");
+  }
+  await cx.query("COMMIT");
+  return {verified:true,retired_links:links.length,retired_operations:operations.length};
+ }catch(error){await cx.query("ROLLBACK");throw error;}finally{cx.release();}
+}
 export async function handleTumblrEntryBridge(
- telegram:Telegram,input:{action:string;destination:string;link_id?:string;after?:string;include_revisits?:boolean;user_id?:string;operation_key?:string;message_id?:string;text?:string;notice?:string},
+ telegram:Telegram,input:{action:string;destination:string;link_id?:string;link_ids?:string[];operation_keys?:string[];after?:string;include_revisits?:boolean;user_id?:string;operation_key?:string;message_id?:string;text?:string;notice?:string},
  topicId:number,chatId:number,targetId:number,ownerId:number,
 ):Promise<(EntryBridgeOutput&{verified?:boolean;message_id?:string})|null>{
- if(input.action==="campaign_capabilities")return {verified:true,contract:"tumblr-gate-v1",account_link:true,campaign_status:true,notification_contact:true};
+ if(input.action==="campaign_capabilities")return {verified:true,contract:"tumblr-gate-v1",account_link:true,campaign_status:true,notification_contact:true,retirement:true};
+ if(input.action==="campaign_retire")return retireCampaignRecords(topicId,ownerId,input.link_ids,input.operation_keys);
  if(input.action==="entry_join_status"){
   const link=input.link_id,user=input.user_id;
   if(typeof link!=="string"||!linkPattern.test(link)||typeof user!=="string"||!recipientPattern.test(user))throw Error("BRIDGE_JOIN_INVALID");
@@ -137,7 +176,7 @@ export async function handleTumblrEntryBridge(
    "EXISTS(SELECT 1 FROM invite_links i WHERE i.tg_user_id=v.tg_user_id AND i.used_at < v.created_at AND (i.target_id=$4 OR EXISTS(SELECT 1 FROM targets t WHERE t.target_id=i.target_id AND t.owner_user_id=$3 AND t.target_type='entry_group' AND t.chat_id=ANY($6::bigint[])))) AS prior, "+
    "(SELECT FLOOR(EXTRACT(EPOCH FROM MIN(i.used_at) AT TIME ZONE current_setting('TimeZone')))::bigint::text FROM invite_links i WHERE i.target_id=$4 AND i.tg_user_id=v.tg_user_id AND i.used_at >= v.created_at) AS joined "+
    "FROM tumblr_entry_visits v JOIN tumblr_entry_links l ON l.link_id=v.link_id "+
-   "WHERE v.link_id=$1 AND l.posting_topic_id=$2 AND l.owner_user_id=$3 AND v.tg_user_id=$5",
+   "WHERE v.link_id=$1 AND l.posting_topic_id=$2 AND l.owner_user_id=$3 AND l.closed_at IS NULL AND v.tg_user_id=$5",
    [link,topicId,ownerId,targetId,user,[...ADMISSION_BOARD_CHAT_IDS]])).rows[0];
   if(!row)return {verified:false,join_status:"unknown"};
   const state=newJoinState(row.initial_membership,row.prior,row.joined,
@@ -153,18 +192,18 @@ export async function handleTumblrEntryBridge(
    const url=tumblrEntryUrl(link,me.username);
    const notificationOnly=input.action==="notification_link";
    await pool.query("INSERT INTO tumblr_entry_links(link_id,posting_topic_id,owner_user_id,notification_only) VALUES($1,$2,$3,$4) ON CONFLICT(link_id) DO NOTHING",[link,topicId,ownerId,notificationOnly]);
-   const match=await pool.query("SELECT 1 FROM tumblr_entry_links WHERE link_id=$1 AND posting_topic_id=$2 AND owner_user_id=$3 AND notification_only=$4",[link,topicId,ownerId,notificationOnly]);
+   const match=await pool.query("SELECT 1 FROM tumblr_entry_links WHERE link_id=$1 AND posting_topic_id=$2 AND owner_user_id=$3 AND notification_only=$4 AND closed_at IS NULL",[link,topicId,ownerId,notificationOnly]);
    if(match.rowCount!==1)throw Error("BRIDGE_LINK_CONFLICT");
    return {verified:true,public_url:url};
   }
   if(input.action==="notification_contact"){
-   const first=(await pool.query("SELECT v.tg_user_id::text AS user_id,NULLIF(v.tg_username,'') AS username,FLOOR(EXTRACT(EPOCH FROM v.created_at))::bigint::text AS opened FROM tumblr_entry_visits v JOIN tumblr_entry_links l ON l.link_id=v.link_id WHERE l.link_id=$1 AND l.posting_topic_id=$2 AND l.owner_user_id=$3 AND l.notification_only=TRUE ORDER BY v.event_seq LIMIT 1",[link,topicId,ownerId])).rows[0];
+   const first=(await pool.query("SELECT v.tg_user_id::text AS user_id,NULLIF(v.tg_username,'') AS username,FLOOR(EXTRACT(EPOCH FROM v.created_at))::bigint::text AS opened FROM tumblr_entry_visits v JOIN tumblr_entry_links l ON l.link_id=v.link_id WHERE l.link_id=$1 AND l.posting_topic_id=$2 AND l.owner_user_id=$3 AND l.notification_only=TRUE AND l.closed_at IS NULL ORDER BY v.event_seq LIMIT 1",[link,topicId,ownerId])).rows[0];
    if(!first||(await blacklistRepo.getBlacklisted(Number(first.user_id)))?.status==="blocked")return {verified:false};
    return {verified:true,recipient:{user_id:first.user_id,username:first.username,opened_at:Number(first.opened)}};
   }
   const after=input.after;
   if(typeof after!=="string"||!/^(0|[1-9][0-9]{0,17})$/.test(after))throw Error("BRIDGE_CURSOR_INVALID");
-  const match=await pool.query("SELECT 1 FROM tumblr_entry_links WHERE link_id=$1 AND posting_topic_id=$2 AND owner_user_id=$3 AND notification_only=FALSE",[link,topicId,ownerId]);
+  const match=await pool.query("SELECT 1 FROM tumblr_entry_links WHERE link_id=$1 AND posting_topic_id=$2 AND owner_user_id=$3 AND notification_only=FALSE AND closed_at IS NULL",[link,topicId,ownerId]);
   if(match.rowCount!==1)throw Error("BRIDGE_LINK_CONFLICT");
   if(input.include_revisits!==undefined&&typeof input.include_revisits!=="boolean")throw Error("BRIDGE_REVISITS_INVALID");
   const base="SELECT event_seq,tg_user_id,tg_username,created_at,false AS revisit FROM tumblr_entry_visits WHERE link_id=$1 AND event_seq>$2";
@@ -200,7 +239,7 @@ export async function handleTumblrEntryBridge(
  if(notification){
   const link=input.link_id;
   if(typeof link!=="string"||!linkPattern.test(link))throw Error("BRIDGE_LINK_INVALID");
-  const first=(await pool.query("SELECT v.tg_user_id::text AS user_id FROM tumblr_entry_visits v JOIN tumblr_entry_links l ON l.link_id=v.link_id WHERE l.link_id=$1 AND l.posting_topic_id=$2 AND l.owner_user_id=$3 AND l.notification_only=TRUE ORDER BY v.event_seq LIMIT 1",[link,topicId,ownerId])).rows[0];
+  const first=(await pool.query("SELECT v.tg_user_id::text AS user_id FROM tumblr_entry_visits v JOIN tumblr_entry_links l ON l.link_id=v.link_id WHERE l.link_id=$1 AND l.posting_topic_id=$2 AND l.owner_user_id=$3 AND l.notification_only=TRUE AND l.closed_at IS NULL ORDER BY v.event_seq LIMIT 1",[link,topicId,ownerId])).rows[0];
   if(first?.user_id!==user||(await blacklistRepo.getBlacklisted(Number(user)))?.status==="blocked")return {verified:false};
  }else if(!await eligible(telegram,chatId,targetId,Number(user)))return {verified:false};
  const reserved=await pool.query("INSERT INTO tumblr_dm_deliveries(operation_key,posting_topic_id,owner_user_id,recipient_user_id,payload_digest,state) VALUES($1,$2,$3,$4,$5,'sending') ON CONFLICT(operation_key) DO NOTHING RETURNING operation_key",[...args,digest]);

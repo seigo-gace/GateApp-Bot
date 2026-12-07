@@ -109,7 +109,7 @@ export async function readLinkShare(ownerId:number,code:string):Promise<LinkInli
  const q=await pool.query(
   `SELECT link_post_id,owner_user_id,content,buttons,columns,media_kind,
       media_file_id,media_caption,caption_above,media_extras FROM link_button_posts
-    WHERE share_code=$2 AND status='draft' AND (($3=FALSE AND owner_user_id=$1 AND request_key NOT LIKE 'campaign-share:%') OR ($3=TRUE AND request_key LIKE 'campaign-share:%'))`,[ownerId,isCampaign?code.slice(3):code,isCampaign]);
+    WHERE share_code=$2 AND status='draft' AND (($3=FALSE AND owner_user_id=$1 AND request_key NOT LIKE 'campaign-share:%') OR ($3=TRUE AND request_key LIKE 'campaign-share:%' AND NOT EXISTS(SELECT 1 FROM tumblr_entry_links l WHERE request_key='campaign-share:'||l.link_id AND l.closed_at IS NOT NULL)))`,[ownerId,isCampaign?code.slice(3):code,isCampaign]);
  if(q.rows.length!==1)return null;
  const row=q.rows[0];
  const draft:LinkDraft={text:row.content,buttons:row.buttons,columns:Number(row.columns) as 1|2|3,

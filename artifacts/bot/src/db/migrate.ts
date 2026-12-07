@@ -341,6 +341,7 @@ export async function runMigrations(): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
       ALTER TABLE tumblr_entry_links ADD COLUMN IF NOT EXISTS notification_only BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE tumblr_entry_links ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
       CREATE TABLE IF NOT EXISTS tumblr_entry_visits (
         event_seq BIGSERIAL PRIMARY KEY,
         link_id TEXT NOT NULL REFERENCES tumblr_entry_links(link_id),
@@ -375,6 +376,8 @@ export async function runMigrations(): Promise<void> {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         CHECK(state<>'sent' OR message_id IS NOT NULL)
       );
+      ALTER TABLE tumblr_dm_deliveries ALTER COLUMN recipient_user_id DROP NOT NULL;
+      ALTER TABLE tumblr_dm_deliveries ADD COLUMN IF NOT EXISTS retired_at TIMESTAMPTZ;
       CREATE TABLE IF NOT EXISTS posting_deliveries (
         delivery_id BIGSERIAL PRIMARY KEY,
         source_type TEXT NOT NULL CHECK (source_type IN ('profile','room','announcement','link')),
