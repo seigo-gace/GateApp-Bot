@@ -29,7 +29,15 @@ def registered_copy_code(receipt):
         for button in getattr(row, "buttons", ()) or ():
             if "登録コードをコピー" not in str(getattr(button, "text", "")):
                 continue
-            value = getattr(button, "copy_text", None)
+            # Telethon 1.45.0 exposes KeyboardButton(text, type, style)
+            # and InlineButtonTypeCopy(copy_text), unlike older flat TL types.
+            action = getattr(button, "type", None)
+            if action is not None:
+                if type(action).__name__ != "InlineButtonTypeCopy":
+                    continue
+                value = getattr(action, "copy_text", None)
+            else:
+                value = getattr(button, "copy_text", None)
             if not isinstance(value, str):
                 continue
             match = re.fullmatch(r"@GayBBS_bot ([A-Za-z0-9_-]{24})", value)
