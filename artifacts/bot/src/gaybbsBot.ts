@@ -34,6 +34,7 @@ import {registerNoticeInteractionHandlers,isNoticeApplicationLink,startNoticeApp
 import {resolveRoomJoinLink,roomJoinDenialReason} from "./services/roomJoinLinks.js";
 import { runMigrations } from "./db/migrate.js";
 import { closePool } from "./db/index.js";
+import {readGaybbsProductionConfigIssues} from "./services/gaybbsProductionConfig.js";
 import {startGayBbsWorkers} from "./services/gaybbsWorkers.js";
 import { activateMenuOrigin } from "./services/menuOriginRepository.js";
 import {startGayBbsAdmission,registerGayBbsApprovalHandlers} from "./modules/gaybbsApproval/handlers.js";
@@ -67,6 +68,11 @@ async function main():Promise<void>{
  bot.botInfo=me;
  const mutation=await openGayBbsMessageMutation(BOT_TOKEN);
  if(mutation)installGayBbsMessageMutation(bot.telegram,mutation.mutate);
+ // Diagnostics only: preserve existing optional feature release gates.
+ const configIssues=readGaybbsProductionConfigIssues();
+ if(configIssues.length)console.warn("GAYBBS_PRODUCTION_CONFIG_DRIFT",configIssues.join(","));
+ else console.log("GAYBBS_PRODUCTION_CONFIG_READBACK=PASS");
+ console.log("GAYBBS_MTPROTO_AUTH_READY="+(mutation?"YES":"NO"));
  configureGaybbsDatabaseWaits();
  await runMigrations();
  const queue=new ActorQueue();
