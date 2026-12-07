@@ -24,6 +24,7 @@ import {parseProfileViewerPayload} from "./services/profilePublicView.js";
 import { registerPostingHandlers, startRoomEditor, startAnnouncementEditor, startLinkEditor } from "./bot/postingHandlers.js";
 import {registerCompactRecruitmentHandlers,startCompactRecruitmentEditor} from "./bot/recruitmentHandlers.js";
 import {registerLinkInlineHandlers} from "./bot/linkInlineHandlers.js";
+import {readLinkShare} from "./services/linkInlineShare.js";
 import {registerPostingMenuUtilityHandlers,startPostingMenuUtility} from "./bot/postingMenuUtilityHandlers.js";
 import { registerTopicBindingHandlers } from "./bot/topicBindingHandlers.js";
 import { registerGeneralGuideHandlers } from "./bot/generalGuideHandlers.js";
@@ -129,6 +130,14 @@ async function main():Promise<void>{
  registerStartlessNavigationHandlers(bot);
  bot.start(async ctx=>{
   if(ctx.chat.type!=="private")return;
+  if(ctx.startPayload?.startsWith("cs_")){
+   const code=ctx.startPayload;
+   const post=await readLinkShare(ctx.from.id,code);
+   if(!post){await ctx.reply("紹介用のキャンペーンを確認できません。");return;}
+   const query="@GayBBS_bot "+code;
+   await ctx.reply("📢 キャンペーンを紹介しよう！\n\n投稿コード：\n"+query+"\n\n投稿方法\n1. 下のボタンで紹介先を選ぶか、投稿コードをコピーして紹介先の入力欄に貼り付けます。\n2. 表示されたキャンペーンを選んで送信します。\n応募・紹介ボタン付きで投稿できます。",{reply_markup:{inline_keyboard:[[{text:"📢 紹介先を選んで投稿する",switch_inline_query:code}],[{text:"投稿コードをコピー",copy_text:{text:query}} as unknown as ReturnType<typeof Markup.button.url>]]}});
+   return;
+  }
   if(ctx.startPayload?.startsWith("tc_")){
    await handleTumblrEntryStart(ctx,ctx.startPayload);
    return;

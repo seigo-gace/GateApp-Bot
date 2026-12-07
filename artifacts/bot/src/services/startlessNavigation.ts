@@ -5,7 +5,7 @@
 export const STARTLESS_BOT="GayBBS_bot";
 export const STARTLESS_PREFIX="gdm:";
 const permitted=/^(?:[mprja]_[A-Za-z0-9_-]{16,48}|(?:pv|pm|pt)_[A-Za-z0-9_-]{32}|search|help|bugreport|talk|invite|link)$/;
-const firstContact=/^(?:(?:gate|online)_[A-Za-z0-9_-]{1,64}|tc_[A-Za-z0-9_-]{24})$/;
+const firstContact=/^(?:(?:gate|online)_[A-Za-z0-9_-]{1,64}|(?:tc|cs)_[A-Za-z0-9_-]{24})$/;
 function gaybbsStartLink(url:string):{value:string|null;onlyStart:boolean}|null{
  let u:URL;
  try{u=new URL(url);}catch{return null;}

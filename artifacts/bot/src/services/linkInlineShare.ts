@@ -1,7 +1,7 @@
 /** Registered inline sharing of the existing link-button post source.
  * Same owner, data model, URL validation and Telegram IDs; no second publisher.
  */
-import {randomBytes} from "node:crypto";
+import {randomBytes,createHash} from "node:crypto";
 import {pool} from "../db/index.js";
 import {validateLinkDraft,type LinkDraft} from "./linkButtonDomain.js";
 import {linkRichPublication,linkUrlKeyboardRows} from "./linkRichPreview.js";
@@ -9,13 +9,22 @@ import {linkRichPublication,linkUrlKeyboardRows} from "./linkRichPreview.js";
 export type LinkShareReceipt={code:string;sourceId:string};
 export type LinkInlinePost={ownerId:number;sourceId:string;draft:LinkDraft};
 
-export async function registerLinkShare(ownerId:number,revision:number,draft:LinkDraft):
- Promise<LinkShareReceipt>{
+export async function registerLinkShare(ownerId:number,revision:number,draft:LinkDraft):Promise<LinkShareReceipt>{
+ return registerShare(ownerId,revision,draft);
+}
+export function campaignShareCode(link:string):string{
+ if(!/^[A-Za-z0-9_-]{24}$/.test(link))throw Error("LINK_CAMPAIGN_INVALID");
+ return createHash("sha256").update("campaign-share:"+link).digest("base64url").slice(0,24);
+}
+export async function registerCampaignLinkShare(ownerId:number,link:string,draft:LinkDraft):Promise<LinkShareReceipt>{
+ return registerShare(ownerId,1,draft,link);
+}
+async function registerShare(ownerId:number,revision:number,draft:LinkDraft,campaignLink?:string):Promise<LinkShareReceipt>{
  if(!Number.isSafeInteger(ownerId)||ownerId<=0||
   !Number.isSafeInteger(revision)||revision<=0)throw Error("LINK_OWNER_REVISION_INVALID");
  validateLinkDraft(draft);
- const key="link:"+ownerId+":"+revision;
- const code=randomBytes(18).toString("base64url");
+ const key=campaignLink?"campaign-share:"+campaignLink:"link:"+ownerId+":"+revision;
+ const code=campaignLink?campaignShareCode(campaignLink):randomBytes(18).toString("base64url");
  const media=draft.media??null;
  const q=await pool.query(
   `INSERT INTO link_button_posts
@@ -90,12 +99,12 @@ export async function updateLinkShare(ownerId:number,code:string,draft:LinkDraft
 }
 
 export async function readLinkShare(ownerId:number,code:string):Promise<LinkInlinePost|null>{
- if(!Number.isSafeInteger(ownerId)||ownerId<=0||
-   !/^[A-Za-z0-9_-]{24}$/.test(code))return null;
+ const isCampaign=/^cs_[A-Za-z0-9_-]{24}$/.test(code);
+ if(!Number.isSafeInteger(ownerId)||ownerId<=0||(!isCampaign&&!/^[A-Za-z0-9_-]{24}$/.test(code)))return null;
  const q=await pool.query(
   `SELECT link_post_id,owner_user_id,content,buttons,columns,media_kind,
       media_file_id,media_caption,caption_above,media_extras FROM link_button_posts
-    WHERE owner_user_id=$1 AND share_code=$2 AND status='draft'`,[ownerId,code]);
+    WHERE share_code=$2 AND status='draft' AND (($3=FALSE AND owner_user_id=$1 AND request_key NOT LIKE 'campaign-share:%') OR ($3=TRUE AND request_key LIKE 'campaign-share:%'))`,[ownerId,isCampaign?code.slice(3):code,isCampaign]);
  if(q.rows.length!==1)return null;
  const row=q.rows[0];
  const draft:LinkDraft={text:row.content,buttons:row.buttons,columns:Number(row.columns) as 1|2|3,
