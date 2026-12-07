@@ -221,10 +221,19 @@ try{
    "SELECT status FROM profile_publications WHERE owner_user_id=$1 AND chat_id=-1009876543210",[id]);
   assert.equal(state.rows[0].status,"hidden");
   assert.equal((await getProfile(id))?.status,"private");
-  // A new explicit publication can be removed by its original message ID.
+  // Explicit republish restores the same redacted post, even without a revision change.
   const fresh=await getProfile(id);
   assert.ok(fresh);
-  await recordProfilePublication(id,fresh.revision,-1009876543210,110,777,fresh);
+  assert.deepEqual(await find(),[]);
+  const republished=await revisePublishedProfile(fakeUpdateTelegram,id,fresh,topicId);
+  assert.deepEqual(republished,{updated:true,chatId:-1009876543210,threadId:110,messageId:777});
+  assert.equal(revisions,2);
+  assert.equal((await resolvePublishedProfileView(nextToken))?.nickname,"改訂テスト");
+  assert.equal((await find({keyword:"改訂テスト"})).length,1);
+  assert.equal((await revisePublishedProfile(fakeUpdateTelegram,id,fresh,topicId))?.updated,false);
+  assert.equal(revisions,2);
+  process.stdout.write("PROFILE_REPUBLISH_SAME_MESSAGE=PASS\n");
+  // A new explicit publication can be removed by its original message ID.
   await hidePublishedProfile(fakeTelegram,id,-1009876543210,110,"delete");
   assert.equal(deleted,1);
   assert.equal((await getProfile(id))?.status,"private");
