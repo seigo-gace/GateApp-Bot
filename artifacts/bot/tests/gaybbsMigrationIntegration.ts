@@ -940,7 +940,7 @@ try{
    assert.equal(chatId,-1002373696859);assert.equal(messageId,987654);
    assert.equal(body,renderRecruitmentCard(legacyInput));assert.equal(extra.parse_mode,"HTML");
    assert.deepEqual(extra.reply_markup.inline_keyboard.map((r:any)=>r.map((x:any)=>x.text)),[["🪪","🖼️","🎞️","💖","💘"],["連絡する"]]);
-   migrated++;return {message_id:messageId,chat:{id:chatId}};
+   migrated++;return {message_id:messageId,chat:{id:chatId},reply_markup:extra.reply_markup};
   },
   async sendMessage(){throw Error("BACKFILL_MUST_NOT_SEND");},
   async deleteMessage(){throw Error("BACKFILL_MUST_NOT_DELETE");}
@@ -968,7 +968,7 @@ try{
  const nextRecruitment={...legacyInput,purposeCodes:["サシ"],body:"CI changed body"};
  let editCalls=0;
  const editBot={getChat:async(id:number)=>({id,username:"ci_recruitment_owner"}),
-  editMessageText:async()=>{editCalls++;return true;},
+  editMessageText:async(chat:number,msg:number,_inline:unknown,_text:string,extra:any)=>{editCalls++;return {message_id:msg,chat:{id:chat},reply_markup:extra.reply_markup};},
   sendMessage:async()=>{throw Error("RECRUITMENT_EDIT_MUST_NOT_SEND");}} as unknown as Telegram;
  await pool.query("UPDATE announcement_posts SET conditions=jsonb_set(conditions,'{viewToken}','\"invalid\"'::jsonb) WHERE announcement_id=$1",[sourceId]);
  await assert.rejects(applyPublishedRecruitmentEdit(editBot,recruitmentOwner,sourceId,Number(priorState.revision),nextRecruitment),/RECRUITMENT_VIEW_TOKEN_INVALID/);

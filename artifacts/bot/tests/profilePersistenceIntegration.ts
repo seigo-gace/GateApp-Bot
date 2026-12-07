@@ -241,7 +241,7 @@ try{
     assert.match(text,/改訂テスト/);
     assert.equal(opts.reply_markup.inline_keyboard[0].length,5);
      assert.equal(opts.reply_markup.inline_keyboard[1][0].text,"連絡する");
-    revisions++;return true;
+    revisions++;return {message_id:msg,chat:{id:chat},reply_markup:opts.reply_markup};
    },
   } as any;
   const changed=await revisePublishedProfile(fakeUpdateTelegram,id,updated,topicId);
@@ -267,9 +267,10 @@ try{
   // confirming private state. Transport is a deterministic Telegram stub.
   let edited=0,deleted=0;
   const fakeTelegram={
-   async editMessageText(chat:number,msg:number,_inline:unknown,text:string){
+   async editMessageText(chat:number,msg:number,_inline:unknown,text:string,extra:any){
     assert.equal(chat,-1009876543210);assert.equal(msg,777);
-    assert.match(text,/非公開/);edited++;return true;
+    assert.deepEqual(extra.reply_markup,{inline_keyboard:[]});
+    assert.match(text,/非公開/);edited++;return {message_id:msg,chat:{id:chat}};
    },
    async deleteMessage(chat:number,msg:number){
     assert.equal(chat,-1009876543210);assert.equal(msg,777);

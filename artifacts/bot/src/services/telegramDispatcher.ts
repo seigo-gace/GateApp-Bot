@@ -130,16 +130,23 @@ export function createTelegramDispatcher(telegram:Telegram){
   async revise(t:TransportTarget,messageId:number,message:TransportMessage):Promise<void>{
    assertTarget(t);
    if(!Number.isSafeInteger(messageId)||messageId<=0)throw new Error("MPB_MESSAGE_ID_INVALID");
+   const keyboard=message.buttons===undefined?undefined:
+    markup(message.buttons)??{reply_markup:{inline_keyboard:[]}};
    try{
-    await telegram.editMessageText(t.chatId,messageId,undefined,message.text,{
+    const ack=await telegram.editMessageText(t.chatId,messageId,undefined,message.text,{
      ...(message.parseMode?{parse_mode:message.parseMode}:{}),
-     ...(markup(message.buttons)||{}),
+     ...keyboard,
     });
+    assertOriginalEditReceipt(ack,t.chatId,messageId);
+    if(keyboard){
+     const returned=ack as {reply_markup?:{inline_keyboard?:unknown}};
+     if(!sameTransportButtons(returned.reply_markup?.inline_keyboard??[],keyboard.reply_markup.inline_keyboard))
+      throw Error("MPB_EDIT_KEYBOARD_RECEIPT_MISMATCH");
+    }
    }catch(error){
-    // Telegram returns 400 if the published text/keyboard already matches.
-    // This is an idempotent success: do not mark the original panel uncertain
-    // or create a replacement public message.
-    if(error instanceof Error&&/message is not modified/i.test(error.message))return;
+    // Only a definite server 400 no-op is acknowledgement. A generic error
+    // string or mismatched message/keyboard cannot commit a source revision.
+    if(telegramEditAlreadyMatches(error))return;
     throw error;
    }
   },

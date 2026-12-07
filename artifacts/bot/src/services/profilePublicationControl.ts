@@ -33,7 +33,7 @@ export async function hidePublishedProfile(
   }else{
    // Hide without requiring Telegram's age-limited message deletion.
    await createTelegramDispatcher(telegram).revise(target,found.messageId,
-    {text:"このプロフィールは非公開になりました。"});
+    {text:"このプロフィールは非公開になりました。",buttons:[]});
   }
  }catch{
   // Unknown: Telegram may already have removed the original message.

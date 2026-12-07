@@ -10,7 +10,7 @@ test("one MPB Telegram adapter sends, revises same message id and cancels",async
    calls.push({method:"publish",text});return {message_id:87};
   },
   editMessageText:async(_chat:number,id:number,_inline:unknown,text:string,_opts:unknown)=>{
-   calls.push({method:"revise",id,text});return true;
+   calls.push({method:"revise",id,text});return {message_id:id,chat:{id:_chat}};
   },
   deleteMessage:async(_chat:number,id:number)=>{
    calls.push({method:"cancel",id});return true;
