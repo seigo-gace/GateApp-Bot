@@ -56,3 +56,25 @@ test("poll transport reports a failed receive and recovers without changing offs
   assert.deepEqual(seen,[{offset:42},{offset:42}]);
  }finally{await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
+
+test("first receive shortens only initial idle poll and preserves updates",async()=>{
+ const seen:any[]=[];
+ const server=http.createServer((req,res)=>{
+  let b="";req.on("data",c=>b+=c);req.on("end",()=>{
+   seen.push(JSON.parse(b));res.end(JSON.stringify({ok:true,result:[{update_id:77}]}));
+  });
+ });
+ server.listen(0,"127.0.0.1");await once(server,"listening");
+ const address=server.address();assert.ok(address&&typeof address==="object");
+ const request:Parameters<typeof pollApiRequest>[4]=(_url,options,cb)=>http.request("http://127.0.0.1:"+address.port,options,cb);
+ const fake={callApi:async(_m:string,_p:unknown)=>[]};
+ let ready=0;installPollingTransport(fake as any,"LOCAL_TEST",request,()=>{ready++;});
+ try{
+  const first={offset:42,timeout:50,allowed_updates:["message"]};
+  assert.deepEqual(await fake.callApi("getUpdates",first),[{update_id:77}]);
+  assert.equal(first.timeout,50);
+  assert.deepEqual(await fake.callApi("getUpdates",{...first,offset:78}),[{update_id:77}]);
+  assert.deepEqual(seen,[{...first,timeout:5},{...first,offset:78}]);
+  assert.equal(ready,1);
+ }finally{await new Promise<void>(resolve=>server.close(()=>resolve()));}
+});
