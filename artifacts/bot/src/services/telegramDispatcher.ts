@@ -42,6 +42,18 @@ export function sameTransportButtons(a:unknown,b:unknown):boolean{
  const left=canonical(a);
  return left!==null&&left===canonical(b);
 }
+/** A non-inline Telegram edit must return the original chat and message.
+ * A boolean is only a documented inline-message acknowledgement. */
+export function assertOriginalEditReceipt(ack:unknown,chatId:number,messageId:number):void{
+ if(!ack||typeof ack!=="object"||!("message_id" in ack)||ack.message_id!==messageId||
+    !("chat" in ack)||!ack.chat||typeof ack.chat!=="object"||!("id" in ack.chat)||ack.chat.id!==chatId)
+  throw Error("MPB_EDIT_RECEIPT_MISMATCH");
+}
+export function telegramEditAlreadyMatches(error:unknown):boolean{
+ const e=error as {response?:{error_code?:number;description?:string}}|null;
+ return e?.response?.error_code===400&&typeof e.response.description==="string"&&
+  /message is not modified/i.test(e.response.description);
+}
 /** Existing source ID only; exact returned keyboard or definite server no-op. */
 export async function editConfirmedKeyboard(telegram:Pick<Telegram,"editMessageReplyMarkup">,target:TransportTarget,messageId:number,buttons:readonly (readonly TransportButton[])[]){
  assertTarget(target);

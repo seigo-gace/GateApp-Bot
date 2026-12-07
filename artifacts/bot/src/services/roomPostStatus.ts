@@ -8,6 +8,7 @@ import {Markup} from "telegraf";
 import {pool} from "../db/index.js";
 import {transitionRoomPublicButtons} from "./roomPublicButtons.js";
 import {roomJoinUrl} from "./roomJoinLinks.js";
+import {assertOriginalEditReceipt} from "./telegramDispatcher.js";
 
 export type PublicRoomStatus="scheduled"|"prepared"|"started"|"postponed"|
  "cancelled"|"finished"|"visibility_changed"|"details_changed";
@@ -149,12 +150,13 @@ export async function updateNextRoomStatusMessage(telegram:Telegram):Promise<{
     JOIN room_source_events e ON e.event_id=q.room_event_id
     JOIN posting_deliveries d ON d.delivery_id=q.delivery_id
     JOIN posting_topics t ON t.topic_id=d.posting_topic_id
-    JOIN announcement_posts a ON a.announcement_id::text=d.source_id
-    JOIN room_posts r ON r.room_id=a.room_id
+    JOIN announcement_posts a ON a.announcement_id::text=d.source_id AND a.owner_user_id=d.owner_user_id
+    JOIN room_posts r ON r.room_id=a.room_id AND r.room_id=e.room_id AND r.owner_user_id=a.owner_user_id
     LEFT JOIN room_join_links l ON l.room_id=r.room_id AND l.enabled=TRUE
     WHERE q.state='pending' AND e.state='applied'
-      AND d.status='sent' AND d.telegram_message_id IS NOT NULL
-      AND t.enabled=TRUE AND t.purpose IN ('room','announcement')
+      AND d.source_type='announcement' AND d.status='sent' AND d.telegram_message_id IS NOT NULL
+      AND t.enabled=TRUE AND t.verified_at IS NOT NULL AND t.verified_by IS NOT NULL AND t.purpose IN ('room','announcement')
+      AND (r.status NOT IN ('finished','cancelled') OR e.kind=r.status)
       AND (
         -- A source-confirmed terminal ROOM overrides its stale intermediate
         -- LIVE attempts, but never overtakes a Telegram send in flight.
@@ -202,10 +204,19 @@ export async function updateNextRoomStatusMessage(telegram:Telegram):Promise<{
    await c.query("COMMIT");
    return {editId,state:"needs_reconcile"};
   }
-  item={editId,eventId,deliveryId,chatId,messageId,original:String(r.rendered_text),
+  try{
+   item={editId,eventId,deliveryId,chatId,messageId,original:String(r.rendered_text),
    kind:r.kind as PublicRoomStatus,
    buttons:terminal?[]:roomStatusButtons(verifyButtons(r.inline_buttons),r.kind as PublicRoomStatus,String(r.current_room_status),r.join_token==null?null:String(r.join_token),/^状態：🔴 LIVE中\s*$/mu.test(String(r.rendered_text))),
    details:r.kind==="details_changed"?{title:String(r.room_title),description:String(r.room_description)}:undefined};
+   // Validate the rendered payload BEFORE claiming a remote operation.
+   roomStatusMessage(item.original,item.kind,item.details);
+  }catch{
+   // A deterministic malformed legacy record must not poison the queue.
+   await c.query("UPDATE room_status_message_edits SET state='needs_reconcile',updated_at=NOW() WHERE edit_id=$1 AND state='pending'",[editId]);
+   await c.query("COMMIT");
+   return {editId,state:"needs_reconcile"};
+  }
   await c.query(
    `UPDATE room_status_message_edits SET state='sending',updated_at=NOW()
     WHERE edit_id=$1 AND state='pending'`,[editId]);
@@ -223,8 +234,9 @@ export async function updateNextRoomStatusMessage(telegram:Telegram):Promise<{
    })));
   const rendered=roomStatusMessage(item.original,item.kind,item.details);
   try{
-   await telegram.editMessageText(item.chatId,item.messageId,undefined,
+   const ack=await telegram.editMessageText(item.chatId,item.messageId,undefined,
     rendered,{parse_mode:"HTML",...keyboard});
+   assertOriginalEditReceipt(ack,item.chatId,item.messageId);
   }catch(error){
    // A 400 exact no-op proves Telegram already has the requested payload.
    // Other or ambiguous errors remain needs_reconcile, never blind retries.
