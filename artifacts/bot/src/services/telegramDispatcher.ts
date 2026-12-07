@@ -9,6 +9,10 @@ import {publicNavigationButton} from "./startlessNavigation.js";
 export type TransportTarget={chatId:number;threadId:number};
 export type TransportButton={text:string;url?:string;callback_data?:string;copy_text?:{text:string};style?:"primary"|"success"|"danger"};
 export type TransportMessage={text:string;parseMode?:"HTML"|"MarkdownV2";media?:readonly {kind:"photo"|"video"|"sticker";fileId:string}[];buttons?:readonly (readonly TransportButton[])[]};
+/** Same anchor selection for sending and later editing a confirmed receipt. */
+export function publicationAnchorKind(text:string,media:readonly {kind:string}[]):"caption"|"text"{
+ return media.length===1&&(media[0]!.kind==="photo"||media[0]!.kind==="video")&&text.length<=1024?"caption":"text";
+}
 function assertTarget(t:TransportTarget):void{
  if(!Number.isSafeInteger(t.chatId)||t.chatId>=0||
     !Number.isSafeInteger(t.threadId)||t.threadId<=0)
@@ -41,7 +45,7 @@ export function createTelegramDispatcher(telegram:Telegram){
    assertTarget(t);
    const media=message.media??[];
    if(media.length>5)throw Error("ANNOUNCEMENT_MEDIA_LIMIT");
-   if(media.length===1&&media[0]!.kind!=="sticker"&&message.text.length<=1024){
+   if(publicationAnchorKind(message.text,media)==="caption"){
     const one=media[0]!;
     const opts={message_thread_id:t.threadId,caption:message.text,
      ...(message.parseMode?{parse_mode:message.parseMode}:{}),

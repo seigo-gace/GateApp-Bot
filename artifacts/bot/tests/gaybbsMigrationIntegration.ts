@@ -377,8 +377,8 @@ try{
  // Disposable standalone Announcement: terminal/expired rows disappear with
  // application snapshots, notification payloads, tokens and MPB delivery ID.
  const ephemeral=await pool.query(
-  `INSERT INTO announcement_posts(request_key,owner_user_id,kind,text,status)
-   VALUES('db-purge-standalone',888001,'announcement','PRIVATE_ONCE','closed')
+  `INSERT INTO announcement_posts(request_key,owner_user_id,kind,text,status,conditions)
+   VALUES('db-purge-standalone',888001,'announcement','PRIVATE_ONCE','closed','{"media":[]}'::jsonb)
    RETURNING announcement_id`);
  const obsolete=Number(ephemeral.rows[0].announcement_id);
  const active=await pool.query(
@@ -435,10 +435,13 @@ try{
  // Keep the historical Telegram announcement and visibly mark its end.
  // A *fake* Telegram edit proves the exact transport request without touching
  // any real group (deleteMessage and sendMessage remain forbidden).
- const announcedEdits:Array<{messageId:number;text:string}>=[];
+ const announcedEdits:Array<{messageId:number;text:string;method?:string}>=[];
  const archiveBot={
   editMessageText:async(_chat:number,messageId:number,_inline:unknown,text:string)=>{
    announcedEdits.push({messageId,text});return {message_id:messageId};
+  },
+  editMessageCaption:async(_chat:number,messageId:number,_inline:unknown,text:string)=>{
+   announcedEdits.push({messageId,text,method:"caption"});return {message_id:messageId};
   },
   deleteMessage:async()=>{throw new Error("HISTORY_POST_DELETE_FORBIDDEN")},
   sendMessage:async()=>{throw new Error("DUPLICATE_POST_FORBIDDEN")},
@@ -484,6 +487,38 @@ try{
    "SELECT count(*)::int AS n FROM posting_deliveries WHERE operation_key='purge-delivery' AND status='archived' AND owner_delete_kind='notice' AND rendered_text IS NULL AND inline_buttons IS NULL AND telegram_message_id=5678"
   )).rows[0].n,1);
  assert.equal(await purgeDisposableAnnouncements(),0);
+ // The original anchor and complete media receipt determine the API method.
+ // No synthetic replacement message, media deletion or guessed legacy format.
+ process.env.GAYBBS_ANNOUNCEMENT_ARCHIVE_ENABLED="enabled";
+ for(const [suffix,media,body,ids,method] of [
+  ["photo",[{kind:"photo",fileId:"fixture"}],"画像告知",[6781],"caption"],
+  ["video",[{kind:"video",fileId:"fixture"}],"動画告知",[6782],"caption"],
+  ["album",[{kind:"photo",fileId:"fixture"},{kind:"video",fileId:"fixture"}],"アルバム告知",[6783,6784,6785],"text"],
+  ["long",[{kind:"photo",fileId:"fixture"}],"長".repeat(1025),[6786,6787],"text"],
+  ["unknown",[{kind:"photo",fileId:"fixture"}],"不明な旧告知",[6788,6789],null],
+ ] as const){
+  const source=await pool.query(
+   `INSERT INTO announcement_posts(request_key,owner_user_id,kind,text,status,conditions)
+    VALUES($1,888001,'announcement',$2,'closed',$3::jsonb) RETURNING announcement_id`,
+   ["archive-media-"+suffix,body,JSON.stringify({media})]);
+  await pool.query(
+   `INSERT INTO posting_deliveries(source_type,source_id,owner_user_id,source_revision,posting_topic_id,
+     operation_key,status,telegram_message_id,telegram_message_ids,rendered_text)
+    VALUES('announcement',$1,888001,1,$2,$3,'sent',$4,$5::jsonb,$6)`,
+   [String(source.rows[0].announcement_id),topic.rows[0].topic_id,"archive-media-"+suffix,ids[0],JSON.stringify(ids),body]);
+  const before=announcedEdits.length;
+  const archived=await archiveNextTerminalAnnouncement(archiveBot);
+  assert.equal(archived?.status,method?"archived":"needs_reconcile");
+  assert.equal(announcedEdits.length,before+(method?1:0));
+  if(method){
+   const actual=announcedEdits.at(-1)!;
+   assert.equal(actual.messageId,ids[0]);
+   assert.equal(actual.method??"text",method);
+   assert.equal(actual.text,body+"\\n状態：📌 掲載終了".replace("\\n","\n"));
+  }
+ }
+ delete process.env.GAYBBS_ANNOUNCEMENT_ARCHIVE_ENABLED;
+ console.log("GAYBBS_DB_ARCHIVE_ORIGINAL_TEXT_CAPTION_AND_UNKNOWN_RECEIPT=PASS");
  // Obsolete draft purging is bounded; a live draft is never removed.
  await pool.query(
   `INSERT INTO public_post_drafts(owner_user_id,module,step,data,updated_at)
