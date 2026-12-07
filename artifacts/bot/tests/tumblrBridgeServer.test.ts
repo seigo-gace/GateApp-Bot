@@ -72,3 +72,24 @@ test("notification-only capability is explicit and does not call Telegram",async
 test("notification links reject malformed tokens before database or Telegram",async()=>{
  await assert.rejects(()=>handleTumblrEntryBridge({} as Telegram,{action:"notification_link",destination:"100",link_id:"invalid"},100,1,1,1),/BRIDGE_LINK_INVALID/);
 });
+
+import {verifyGeneralBoards} from "../src/services/tumblrGeneralRouting.js";
+import {BOARD_KEYS,BOARD_GROUP_CHAT_IDS} from "../src/services/topicRouting.js";
+test("General routing requires all three exact forums, one registered human owner, live Bot admin and canonical GATE",async()=>{
+ const ids=BOARD_KEYS.map(k=>BOARD_GROUP_CHAT_IDS[k]);
+ const mock=(denied?:number,nonForum?:number)=>({
+  getMe:async()=>({id:7,is_bot:true,username:"GayBBS_bot"}),
+  getChat:async(id:number)=>({id,type:"supergroup",is_forum:id!==nonForum}),
+  getChatMember:async(chat:number,user:number)=>({status:chat===denied?"member":"administrator",user:{id:user,is_bot:user===7}})
+ }) as unknown as Telegram;
+ const target=async(id:number)=>({target_id:ids.indexOf(id)+1,target_type:"entry_group",owner_user_id:42,chat_id:id});
+ const anchor=async()=>2;
+ const proof=await verifyGeneralBoards(mock(),target,anchor);
+ assert.deepEqual(proof.routes.map(x=>x.chatId),ids);
+ assert.equal(proof.anchorId,2);
+ await assert.rejects(()=>verifyGeneralBoards(mock(ids[1]),target,anchor),/BRIDGE_GENERAL_ADMIN_UNVERIFIED/);
+ await assert.rejects(()=>verifyGeneralBoards(mock(undefined,ids[2]),target,anchor),/BRIDGE_GENERAL_ADMIN_UNVERIFIED/);
+ await assert.rejects(()=>verifyGeneralBoards(mock(),async id=>({...await target(id),owner_user_id:id===ids[2]?43:42}),anchor),/BRIDGE_GENERAL_OWNER_MISMATCH/);
+ await assert.rejects(()=>verifyGeneralBoards(mock(),target,async()=>null),/BRIDGE_COMMON_GATE_UNVERIFIED/);
+ await assert.rejects(()=>handleTumblrBridge(mock(),{action:"bind_general",destination:"1"}),/BRIDGE_TARGET_INVALID/);
+});
