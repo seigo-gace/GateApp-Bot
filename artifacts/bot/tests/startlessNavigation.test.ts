@@ -84,3 +84,15 @@ test("never publish an unsupported GayBBS /start deep link in routine public key
  await d.publish({chatId:-1003847210571,threadId:44},{text:"投稿メニュー",buttons:[[{text:"📝 投稿メニューを開く",url}]]});
  assert.equal(captured[0][0][0].url,url);assert.equal(captured[0][0][0].callback_data,undefined);
 });
+
+test("verified campaign opaque public links survive General delivery, malformed links remain rejected",async()=>{
+ const url="https://t.me/GayBBS_bot?start=tc_"+"A".repeat(24);
+ assert.equal(publicNavigationButton({text:"応募",url}).url,url);
+ assert.throws(()=>publicNavigationButton({text:"応募",url:url+"x"}),/STARTLESS_REPEATED_START_LINK_FORBIDDEN/);
+ assert.throws(()=>publicNavigationButton({text:"応募",url:url+"&extra=1"}),/STARTLESS_REPEATED_START_LINK_FORBIDDEN/);
+ const captured:any[]=[];
+ const d=createTelegramDispatcher({async sendMessage(chat:number,text:string,extra:any){captured.push({chat,text,extra});return {message_id:77};}} as any);
+ await d.publish({chatId:-1003847210571,threadId:1},{text:"campaign",buttons:[[{text:"応募",url}]]});
+ assert.equal(captured[0].extra.reply_markup.inline_keyboard[0][0].url,url);
+ assert.equal("message_thread_id" in captured[0].extra,false);
+});

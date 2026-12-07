@@ -5,7 +5,7 @@
 export const STARTLESS_BOT="GayBBS_bot";
 export const STARTLESS_PREFIX="gdm:";
 const permitted=/^(?:[mprja]_[A-Za-z0-9_-]{16,48}|(?:pv|pm|pt)_[A-Za-z0-9_-]{32}|search|help|bugreport|talk|invite|link)$/;
-const firstContact=/^(?:gate|online)_[A-Za-z0-9_-]{1,64}$/;
+const firstContact=/^(?:(?:gate|online)_[A-Za-z0-9_-]{1,64}|tc_[A-Za-z0-9_-]{24})$/;
 function gaybbsStartLink(url:string):{value:string|null;onlyStart:boolean}|null{
  let u:URL;
  try{u=new URL(url);}catch{return null;}
@@ -40,7 +40,7 @@ export function publicNavigationButton<T extends {text:string;url?:string;callba
  }
  const start=gaybbsStartLink(button.url);
  if(start){
-  // The first-ever Gate/ONLINE onboarding is handled by Telegram natively.
+  // Gate/ONLINE onboarding and the existing opaque campaign identity/GATE\n  // entrance use the private Bot start handler, which verifies the stored link.
   // All other /start routes must be represented by the internal callback path.
   if(start.onlyStart&&start.value&&firstContact.test(start.value))return button;
   throw Error("STARTLESS_REPEATED_START_LINK_FORBIDDEN");
