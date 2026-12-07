@@ -63,8 +63,8 @@ test("verified General omits thread option for text and all media; ordinary topi
   const d=createTelegramDispatcher(fake),t={chatId:-1003847210571,threadId};
   await d.publish(t,{text:"caption",media:[{kind:"photo",fileId:"p"}]});
   await d.publish(t,{text:"caption",media:[{kind:"video",fileId:"v"}]});
-  await d.publish(t,{text:"notice",media:[{kind:"photo",fileId:"p"},{kind:"sticker",fileId:"s"},{kind:"video",fileId:"v"},{kind:"photo",fileId:"p2"},{kind:"sticker",fileId:"s2"},{kind:"video",fileId:"v2"}] .slice(0,5) as {kind:"photo"|"video"|"sticker";fileId:string}[]});
+  await d.publish(t,{text:"notice",media:[{kind:"photo",fileId:"p"},{kind:"sticker",fileId:"s"},{kind:"video",fileId:"v"},{kind:"photo",fileId:"p2"},{kind:"sticker",fileId:"s2"}]});
   assert.deepEqual(calls.map(c=>c.method),["photo","video","text","photo","sticker","album","album","sticker"]);
-  for(const {opts} of calls){if(threadId===1)assert.equal(Object.hasOwn(opts,"message_thread_id"),false);else assert.equal(opts.message_thread_id,42);}
+  for(const {opts} of calls){if(threadId===1)assert.equal(Object.prototype.hasOwnProperty.call(opts,"message_thread_id"),false);else assert.equal(opts.message_thread_id,42);}
  }
 });
