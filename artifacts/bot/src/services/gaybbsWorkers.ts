@@ -8,11 +8,14 @@ import {purgeDisposableAnnouncements,purgeAbandonedDrafts} from "./announcementP
 import {updateNextRoomStatusMessage} from "./roomPostStatus.js";
 import {finalizeNextRoom} from "./roomTerminalFinalizer.js";
 import {archiveNextTerminalAnnouncement} from "./announcementArchive.js";
+import {refreshNextProfileContact} from "./profileContactRefresh.js";
 
 type Worker={name:string;enabled:boolean;busy:boolean;since?:number;warned?:boolean;run:()=>Promise<unknown>};
 export function startGayBbsWorkers(telegram:Telegram):()=>Promise<void>{
  let nextCleanupAt=0;
  const workers:Worker[]=[
+  // Reuses the existing profile release gate; no new feature or cleanup gate.
+  {name:"profile-contact-refresh",enabled:true,busy:false,run:()=>refreshNextProfileContact(telegram)},
   {name:"room-announcement",enabled:process.env.GAYBBS_ROOM_EVENT_WORKER_ENABLED==="enabled",
    busy:false,run:()=>projectNextRoomEvent()},
   {name:"room-post-status",
