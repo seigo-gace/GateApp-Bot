@@ -71,11 +71,19 @@ function verifyButtons(value:unknown):Button[][]{
 
 /** Keep the adopted LIVE entry during non-lifecycle edits. The stored
  * keyboard contains canonical URL rows, not rendered callback payloads. */
-export function roomStatusButtons(current:Button[][],kind:PublicRoomStatus,sourceStatus:string,joinToken?:string|null):Button[][]{
+export function roomStatusButtons(current:Button[][],kind:PublicRoomStatus,sourceStatus:string,joinToken?:string|null,previouslyLive=false):Button[][]{
  if(kind==="finished"||kind==="cancelled")return [];
- if(sourceStatus==="live"&&(kind==="started"||kind==="details_changed"||kind==="visibility_changed")){
+ const detailEdit=kind==="details_changed"||kind==="visibility_changed";
+ if(detailEdit&&!previouslyLive){
+  // A later source LIVE event may already exist; a preceding detail edit
+  // must not expose its join action before the LIVE card is acknowledged.
+  return current;
+ }
+ if(sourceStatus==="live"&&(kind==="started"||detailEdit)){
   if(!joinToken)throw Error("ROOM_LIVE_JOIN_LINK_MISSING");
   const url=roomJoinUrl(joinToken);
+  const join=current.flat().filter(button=>button.text.includes("参加する"));
+  if(detailEdit&&join.length===1&&join[0]!.text==="🎥 参加する"&&join[0]!.url===url)return current;
   const withoutJoin=current.flat().filter(button=>!button.text.includes("参加する")&&!button.text.includes("募集者へ連絡"));
   return transitionRoomPublicButtons([[...withoutJoin,{text:"🎥 参加する",url}]],"live");
  }
@@ -196,7 +204,7 @@ export async function updateNextRoomStatusMessage(telegram:Telegram):Promise<{
   }
   item={editId,eventId,deliveryId,chatId,messageId,original:String(r.rendered_text),
    kind:r.kind as PublicRoomStatus,
-   buttons:terminal?[]:roomStatusButtons(verifyButtons(r.inline_buttons),r.kind as PublicRoomStatus,String(r.current_room_status),r.join_token==null?null:String(r.join_token)),
+   buttons:terminal?[]:roomStatusButtons(verifyButtons(r.inline_buttons),r.kind as PublicRoomStatus,String(r.current_room_status),r.join_token==null?null:String(r.join_token),/^状態：🔴 LIVE中\s*$/mu.test(String(r.rendered_text))),
    details:r.kind==="details_changed"?{title:String(r.room_title),description:String(r.room_description)}:undefined};
   await c.query(
    `UPDATE room_status_message_edits SET state='sending',updated_at=NOW()

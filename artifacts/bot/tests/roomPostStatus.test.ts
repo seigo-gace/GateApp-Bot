@@ -76,9 +76,12 @@ test("LIVE detail edits retain exactly one existing join action; non-LIVE and te
  const base=[[{text:"🪪 プロフを見る",url:"https://t.me/GayBBS_bot"}]];
  const started=roomStatusButtons(base,"started","live",token);
  assert.deepEqual(started,[[...base[0]!,{text:"🎥 参加する",url:"https://t.me/GayBBS_bot?start=j_"+token}]]);
- assert.deepEqual(roomStatusButtons(started,"details_changed","live",token),started);
- assert.deepEqual(roomStatusButtons(started,"visibility_changed","live",token),started);
+ assert.deepEqual(roomStatusButtons(started,"details_changed","live",token,true),started);
+ assert.deepEqual(roomStatusButtons(started,"visibility_changed","live",token,true),started);
+ const originalRows=[[started[0]![1]!],[started[0]![0]!]];
+ assert.deepEqual(roomStatusButtons(originalRows,"details_changed","live",token,true),originalRows);
+ assert.deepEqual(roomStatusButtons(base,"details_changed","live",token,false),base);
  assert.deepEqual(roomStatusButtons(started,"postponed","postponed",token),base);
  assert.deepEqual(roomStatusButtons(started,"finished","finished",token),[]);
- assert.throws(()=>roomStatusButtons(base,"details_changed","live",null),/ROOM_LIVE_JOIN_LINK_MISSING/);
+ assert.throws(()=>roomStatusButtons(base,"details_changed","live",null,true),/ROOM_LIVE_JOIN_LINK_MISSING/);
 });

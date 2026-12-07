@@ -198,6 +198,19 @@ try{
  assert.equal(sent?.state,"sent");
  assert.equal(calls.length,1);
  assert.equal(await deliverNextAnnouncementNotification(fake),null);
+ // Exercise the actual projector payload through the actual outbox worker.
+ await pool.query("UPDATE announcement_notifications SET state='pending',sent_at=NULL WHERE event_key=$1",
+  ["room-event:"+source.eventId+":owner:"+linkedId]);
+ const roomNotices:Array<{text:string;extra:unknown}>=[];
+ const roomNoticeBot={sendMessage:async(_user:number,text:string,extra:unknown)=>{
+  roomNotices.push({text,extra});return {message_id:9002};
+ }} as unknown as Telegram;
+ assert.equal((await deliverNextAnnouncementNotification(roomNoticeBot))?.state,"sent");
+ assert.equal(roomNotices.length,1);
+ assert.match(roomNotices[0]!.text,/ROOMが開始/);
+ assert.deepEqual(roomNotices[0]!.extra,{reply_markup:{inline_keyboard:[[{text:"🔗 ROOMへ参加",callback_data:"room:join:"+roomId}]]}});
+ assert.equal(await deliverNextAnnouncementNotification(roomNoticeBot),null);
+ console.log("GAYBBS_ROOM_START_NOTIFICATION_ACTUAL_OUTBOX=PASS");
  await pool.query(
   `INSERT INTO announcement_notifications
     (announcement_id,recipient_user_id,event_key,payload)
