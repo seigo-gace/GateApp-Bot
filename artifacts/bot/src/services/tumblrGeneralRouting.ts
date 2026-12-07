@@ -33,8 +33,10 @@ export async function verifyGeneralBoards(telegram:Telegram,
    throw Error("BRIDGE_GENERAL_ADMIN_UNVERIFIED");
   routes.push({board,chatId,ownerId,targetId:group.target_id});
  }
- if(new Set(routes.map(r=>r.ownerId)).size!==1||new Set(routes.map(r=>r.targetId)).size!==3)
-  throw Error("BRIDGE_GENERAL_OWNER_MISMATCH");
+ // Each adopted group has its own registered owner. Preserve independent
+ // live human/Bot admin proof; common GATE does not require equal owners.
+ if(new Set(routes.map(r=>r.targetId)).size!==3)
+  throw Error("BRIDGE_GENERAL_TARGET_MISMATCH");
  const anchorId=await anchor(routes[0]!.targetId);
  if(anchorId===null||!routes.some(r=>r.targetId===anchorId))throw Error("BRIDGE_COMMON_GATE_UNVERIFIED");
  return {routes,anchorId};
