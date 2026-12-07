@@ -939,6 +939,15 @@ try{
  assert.equal(contactEdits,2);
  assert.equal(await refreshNextRecruitmentContact(contactBot),"current");
  assert.deepEqual(await recruitmentState(),beforeContact);
+ actualContact="ci_uncertain_contact";
+ await observeRecruitmentContact(recruitmentOwner,actualContact);
+ assert.equal(await refreshNextRecruitmentContact({...contactBot,editMessageReplyMarkup:async()=>{throw Error("timeout")}}),"uncertain");
+ assert.equal(await refreshNextRecruitmentContact(contactBot),null);
+ assert.equal((await recruitmentState()).status,"sync_error");
+ assert.equal((await recruitmentState()).revision,beforeContact.revision);
+ assert.equal((await recruitmentState()).text,beforeContact.text);
+ // Disposable fixture restoration: known mocked edit had no external effect.
+ await pool.query("UPDATE announcement_posts SET status='published',contact_refresh_state='current' WHERE announcement_id=$1",[sourceId]);
  console.log("RECRUITMENT_EXISTING_CONTACT_SAME_MESSAGE_AND_BODY=PASS");
  const ambiguousEdit={getChat:async(id:number)=>({id,username:"ci_recruitment_owner"}),
   editMessageText:async()=>{editCalls++;throw Error("ETIMEDOUT");}} as unknown as Telegram;

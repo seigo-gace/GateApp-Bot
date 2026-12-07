@@ -36,7 +36,7 @@ function markup(buttons:TransportMessage["buttons"]){
 export function sameTransportButtons(a:unknown,b:unknown):boolean{
  const canonical=(value:unknown)=>{
   if(!Array.isArray(value)||value.some(row=>!Array.isArray(row)))return null;
-  return JSON.stringify(value.map(row=>row.map(x=>x&&typeof x==="object"?
+  return JSON.stringify(value.map(row=>row.map((x:TransportButton|null)=>x&&typeof x==="object"?
    [x.text,x.url??null,x.callback_data??null,x.copy_text?.text??null,x.style??null]:null)));
  };
  const left=canonical(a);

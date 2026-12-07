@@ -95,11 +95,12 @@ export async function applyPublishedRecruitmentEdit(
    await cx.query("BEGIN");
    const done=await cx.query(
     "UPDATE announcement_posts SET text=$4,conditions=conditions||$5::jsonb,profile_snapshot=$8::jsonb,"+
-    " purpose_codes=$6,place_codes=$7,revision=revision+1,status='published',updated_at=NOW()"+
+    " purpose_codes=$6,place_codes=$7,revision=revision+1,status='published',updated_at=NOW(),"+
+    " contact_refresh_state='current',contact_desired_username=$9,contact_refresh_at=NOW()"+
     " WHERE announcement_id=$1 AND owner_user_id=$2 AND revision=$3"+
     " AND status='publishing' RETURNING revision",
     [sourceId,owner,expectedRevision,input.body,JSON.stringify(conditions),
-     input.purposeCodes,input.placeCodes,JSON.stringify(snapshot)]);
+     input.purposeCodes,input.placeCodes,JSON.stringify(snapshot),username]);
    if(done.rows.length!==1)throw Error("RECRUITMENT_EDIT_SYNC_CONFLICT");
    const delivery=await cx.query(
     "UPDATE posting_deliveries SET rendered_text=$4,inline_buttons=$5::jsonb,updated_at=NOW()"+
