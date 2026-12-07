@@ -24,6 +24,7 @@ export type TumblrBridgeInput = {
   operation_key?: string;
   message_id?: string;
   text?: string;
+  notice?:string;
   link_id?: string;
   after?: string;
   include_revisits?: boolean;
