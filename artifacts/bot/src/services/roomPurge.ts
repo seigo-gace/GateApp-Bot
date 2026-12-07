@@ -5,6 +5,7 @@
  */
 import {pool} from "../db/index.js";
 import type {PoolClient} from "pg";
+import {purgeConfirmedNoticeRelay} from "./noticeRelayCleanup.js";
 export type RoomTerminalAction="finish"|"cancel";
 export type RoomPurgeResult={roomId:number;status:"finished"|"cancelled";deletedAnnouncements:number};
 
@@ -69,6 +70,7 @@ export async function purgeRoomTerminal(
   // Do not retain personal application snapshots, meeting announcements,
   // Telegram delivery contents, notification payloads, event logs or URLs.
   if(linkedIds.length){
+   await purgeConfirmedNoticeRelay(client,linkedIds);
    await client.query(
     `DELETE FROM announcement_application_sessions
       WHERE token_hash IN (

@@ -40,6 +40,10 @@ export async function finalizeNextRoom():Promise<number|null>{
        JOIN announcement_posts a ON a.announcement_id=n.announcement_id
      WHERE a.room_id=r.room_id
        AND n.state IN ('pending','sending','needs_reconcile'))
+   AND NOT EXISTS (SELECT 1 FROM notice_dm_sessions s JOIN announcement_posts a ON a.announcement_id=s.announcement_id
+     WHERE a.room_id=r.room_id AND s.expires_at>NOW())
+   AND NOT EXISTS (SELECT 1 FROM notice_direct_messages m JOIN announcement_posts a ON a.announcement_id=m.announcement_id
+     WHERE a.room_id=r.room_id AND m.state<>'sent')
    ORDER BY r.room_id LIMIT 1`);
  if(!ready.rows.length)return null;
  const row=ready.rows[0],id=Number(row.room_id);
