@@ -59,3 +59,12 @@ export function resolvePostingTopics(
 function isVerified(t: VerifiedTopic): boolean {
   try { assertVerifiedTopic(t,t.board,t.purpose); return true; } catch { return false; }
 }
+
+/** General is the forum's root topic (logical ID 1). Only an actual
+ * administrator command in a known forum's non-topic announcement context
+ * may bind that root when Telegram omits message_thread_id. */
+export function bindingThreadId(purpose:PostPurpose,isForum:boolean,thread:unknown,isTopicMessage:boolean):number|undefined {
+  if(typeof thread==="number"&&Number.isSafeInteger(thread)&&thread>0)return thread;
+  if(thread===undefined&&purpose==="announcement"&&isForum&&!isTopicMessage)return 1;
+  return undefined;
+}

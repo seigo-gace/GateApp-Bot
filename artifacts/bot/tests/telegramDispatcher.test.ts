@@ -47,3 +47,24 @@ test("MPB records every sent message ID in original media order",async()=>{
   async ids=>{seen.push(ids);});
  assert.equal(id,70);assert.deepEqual(seen,[[70],[71],[72,73]]);
 });
+
+test("verified General omits thread option for text and all media; ordinary topics retain it",async()=>{
+ for(const threadId of [1,42]){
+  const calls:Array<{method:string;opts:Record<string,unknown>}>=[];
+  let n=100;
+  const take=(method:string,opts:Record<string,unknown>)=>{calls.push({method,opts});return {message_id:++n};};
+  const fake={
+   sendMessage:async(_chat:number,_text:string,opts:Record<string,unknown>)=>take("text",opts),
+   sendPhoto:async(_chat:number,_file:string,opts:Record<string,unknown>)=>take("photo",opts),
+   sendVideo:async(_chat:number,_file:string,opts:Record<string,unknown>)=>take("video",opts),
+   sendSticker:async(_chat:number,_file:string,opts:Record<string,unknown>)=>take("sticker",opts),
+   sendMediaGroup:async(_chat:number,files:unknown[],opts:Record<string,unknown>)=>files.map(()=>take("album",opts)),
+  } as unknown as Telegram;
+  const d=createTelegramDispatcher(fake),t={chatId:-1003847210571,threadId};
+  await d.publish(t,{text:"caption",media:[{kind:"photo",fileId:"p"}]});
+  await d.publish(t,{text:"caption",media:[{kind:"video",fileId:"v"}]});
+  await d.publish(t,{text:"notice",media:[{kind:"photo",fileId:"p"},{kind:"sticker",fileId:"s"},{kind:"video",fileId:"v"},{kind:"photo",fileId:"p2"},{kind:"sticker",fileId:"s2"}]});
+  assert.deepEqual(calls.map(c=>c.method),["photo","video","text","photo","sticker","album","album","sticker"]);
+  for(const {opts} of calls){if(threadId===1)assert.equal(Object.prototype.hasOwnProperty.call(opts,"message_thread_id"),false);else assert.equal(opts.message_thread_id,42);}
+ }
+});
