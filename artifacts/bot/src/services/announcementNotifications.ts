@@ -32,10 +32,18 @@ export function renderAnnouncementNotification(payload:EventPayload):string{
   prepared:"✅ ROOMホストの準備が完了しました。",
   scheduled:"📅 ROOMの開催予定が更新されました。",
   visibility_changed:"🔐 ROOMの参加方式が変更されました。",
+  details_changed:"📝 募集内容を更新しました",
  };
  const value=label[action];
  if(!value)throw new Error("NOTIFICATION_ACTION_NOT_SUPPORTED");
  return value; // no room URL, full profile, Telegram ID or untrusted user text
+}
+/** The ROOM outbox uses kind; legacy application payloads may use action. */
+export function roomStartedNotificationKeyboard(payload:EventPayload){
+ if((payload.action||payload.kind)!=="started"||!Number.isSafeInteger(payload.roomId)||Number(payload.roomId)<=0)return undefined;
+ return Markup.inlineKeyboard([[
+  Markup.button.callback("🔗 ROOMへ参加",`room:join:${payload.roomId}`)
+ ]]);
 }
 /** Owner's direct applicant DM + accept / reject share the adopted layout. */
 export function roomApplicantNotificationKeyboard(
@@ -125,11 +133,7 @@ export async function deliverNextAnnouncementNotification(telegram:Telegram):Pro
     ]]);
    }
   }
-  if(payload.action==="started"&&Number.isSafeInteger(payload.roomId)&&Number(payload.roomId)>0){
-   extra=Markup.inlineKeyboard([[
-    Markup.button.callback("🔗 ROOMへ参加",`room:join:${payload.roomId}`)
-   ]]);
-  }
+  extra=roomStartedNotificationKeyboard(payload)??extra;
   await telegram.sendMessage(userId,message,
    useHtml?{parse_mode:"HTML",...extra}:extra);
   const ack=await pool.query(

@@ -27,8 +27,8 @@ import {roomPublicButtons} from "../services/roomPublicButtons.js";
 import {makeApplicationLink,makeNoticeApplicationLink} from "../services/applicationLinks.js";
 import {updateRoomState,updateRoomDetails} from "../services/roomLifecycle.js";
 import {reconcileRoomPublicCard} from "../services/roomPublicSync.js";
-import {loadRoomPublication,roomPublicationEditor,deletePublishedRoom,recoverFullySentRoom,mayResumeRoomPublication,ensureImmediatePublishedRoomLive} from "../services/roomPublishedEditor.js";
-import {showWizardScreen,removeUserWizardInput,wizardEditFailureKind,type WizardKeyboard} from "../services/dmWizardScreen.js";
+import {loadRoomPublication,roomPublicationEditor,deletePublishedRoom,loadRoomDeletionTarget,terminalRoomDeletionKeyboard,recoverFullySentRoom,mayResumeRoomPublication,ensureImmediatePublishedRoomLive} from "../services/roomPublishedEditor.js";
+import {showWizardScreen,removeUserWizardInput,wizardEditFailureKind,richWizardEditFailureKind,type WizardKeyboard} from "../services/dmWizardScreen.js";
 import {editMessageToDmPostingMenu} from "../services/dmPostingMenuRestore.js";
 import {showRecruitmentPublished,inputInstructions,showRecruitmentDestinationStep} from "./recruitmentHandlers.js";
 import {styledInlineButton as styledRecruitmentButton} from "../services/inlineButtonStyle.js";
@@ -494,16 +494,9 @@ async function showLinkRichPreview(telegram:Telegram,owner:number,d:EditorDraft)
     rich_message:rich,reply_markup:keyboard.reply_markup});
    return;
   }catch(error){
-   const reason=error instanceof Error?error.message:"";
-   if(/message is not modified/i.test(reason))return;
-   // Telegram may reject editing a plain-text DM message into a media-rich
-   // message with HTTP 400 even though a fresh sendRichMessage is valid.
-   // A definite 400 response has no ambiguous in-flight edit side effect.
-   const deterministicMediaEditReject=Boolean(d.data.media)&&
-    /\b400\b/.test(reason)&&/bad request/i.test(reason);
-   if(!/message can't be edited|there is no text in the message|message to edit not found/i.test(reason)&&
-      !deterministicMediaEditReject)
-    throw error;
+   const failure=richWizardEditFailureKind(error);
+   if(failure==="unchanged")return;
+   if(failure!=="rejected")throw error;
   }
  }
  let sent:any;
@@ -556,10 +549,9 @@ async function showLinkRichEditor(telegram:Telegram,owner:number,d:EditorDraft):
     rich_message:rich,reply_markup:keyboard.reply_markup});
    return;
   }catch(error){
-   const reason=error instanceof Error?error.message:"";
-   if(/message is not modified/i.test(reason))return;
-   if(!/message can't be edited|there is no text in the message|message to edit not found/i.test(reason))
-    throw error;
+   const failure=richWizardEditFailureKind(error);
+   if(failure==="unchanged")return;
+   if(failure!=="rejected")throw error;
   }
  }
  const sent=await raw.callApi("sendRichMessage",{chat_id:owner,rich_message:rich,reply_markup:keyboard.reply_markup});
@@ -1273,19 +1265,29 @@ export function registerPostingHandlers(bot:Telegraf):void{
   if(!privateDM(ctx))return;
   const sourceId=Number(ctx.match[1]);
   try{
-   const pub=await loadRoomPublication(ctx.from.id,sourceId);
-   if(["finished","cancelled"].includes(pub.status)){
-    await ctx.answerCbQuery("終了済みです");return;
-   }
+   const target=await loadRoomDeletionTarget(ctx.from.id,sourceId);
    await ctx.answerCbQuery();
+   if(target.terminal){
+    await ctx.editMessageReplyMarkup({inline_keyboard:[
+     [Markup.button.callback("🗑 削除する","room:published:deleteconfirm:"+sourceId+":"+target.revision)],
+     [Markup.button.callback("↩ 戻る","room:published:deleteback:"+sourceId)]
+    ]});return;
+   }
    await ctx.editMessageText("🗑 この募集+Roomを削除しますか？\n"+
     "元トピックとビデオチャットトピックの両方が対象です。",
     Markup.inlineKeyboard([
      [Markup.button.callback("🗑 削除する",
-       `room:published:deleteconfirm:${sourceId}:${pub.roomRevision}`)],
+       `room:published:deleteconfirm:${sourceId}:${target.revision}`)],
      [Markup.button.callback("↩ 戻る",`room:published:manage:${sourceId}`)]
     ]));
   }catch{await ctx.answerCbQuery("ROOMの投稿を確認できません");}
+ });
+ bot.action(/^room:published:deleteback:(\d+)$/,async ctx=>{
+  if(!privateDM(ctx))return;
+  const sourceId=Number(ctx.match[1]),target=await loadRoomDeletionTarget(ctx.from.id,sourceId);
+  if(!target.terminal){await ctx.answerCbQuery("ROOMの状態が変更されています");return;}
+  await ctx.answerCbQuery();
+  await ctx.editMessageReplyMarkup(terminalRoomDeletionKeyboard(sourceId,target.destinations).reply_markup);
  });
  bot.action(/^room:published:manage:(\d+)$/,async ctx=>{
   if(!privateDM(ctx))return;
@@ -2069,7 +2071,9 @@ export function registerPostingHandlers(bot:Telegraf):void{
      ...d.data,shareCode:receipt.code,linkSourceId:receipt.sourceId,
      linkEditingRegistered:false,linkEditorView:false,
     });
-    await ctx.answerCbQuery("登録しました");
+    // Registration is already durable; expired callback acknowledgements
+    // must not prevent showing the existing copy-code receipt.
+    await ctx.answerCbQuery("登録しました").catch(()=>undefined);
     await showLinkRichPreview(ctx.telegram,ctx.from.id,updated);
    }catch(error){
     const reason=error instanceof Error?error.message:"unknown";

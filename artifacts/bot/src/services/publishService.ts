@@ -1,7 +1,7 @@
 import type { Telegram } from "telegraf";
-import { createTelegramDispatcher,type TransportButton } from "./telegramDispatcher.js";
+import { approvedCampaignEntities,createTelegramDispatcher,type TransportButton } from "./telegramDispatcher.js";
 import { pool } from "../db/index.js";
-import { getVerifiedTopic, claimDelivery, acknowledgeDelivery, markDeliveryUnknown } from "./postingDelivery.js";
+import { getVerifiedTopic, claimDelivery, acknowledgeDelivery, markDeliveryUnknown, recordDeliveryMessages } from "./postingDelivery.js";
 import type { PostPurpose } from "./topicRouting.js";
 
 /** The same feature gate protects first publish and edit-in-place. */
@@ -25,6 +25,8 @@ export type PublishRequest = {
   revision:number;
   topicId:number;
   text:string;
+  /** Canonical plain campaign copy; receipt text remains the existing HTML-escaped representation. */
+  plainCampaignText?:string;
   buttons?:readonly (readonly TransportButton[])[];
   media?:readonly {kind:"photo"|"video"|"sticker";fileId:string}[];
   approved:boolean;
@@ -38,6 +40,9 @@ export async function publishPost(telegram:Telegram, req:PublishRequest):
     throw new Error("PUBLISH_INPUT_INVALID");
   // Direct /publish command must not bypass the same release evidence gate
   // used by the pinned M2 menu. Source/CI alone is not public acceptance.
+  const campaignEntities=req.plainCampaignText===undefined?undefined:approvedCampaignEntities(req.plainCampaignText);
+  if(req.plainCampaignText!==undefined&&(!campaignEntities||req.sourceType!=="announcement"||!/^campaign_[0-9a-f]{64}$/.test(req.sourceId)||req.media?.length))
+    throw Error("PUBLISH_CAMPAIGN_FORMAT_INVALID");
   const feature=req.destinationPurpose||req.sourceType;
   await assertFeatureReleased(feature);
   const topic=await getVerifiedTopic(req.topicId,req.destinationPurpose||req.sourceType);
@@ -59,7 +64,8 @@ export async function publishPost(telegram:Telegram, req:PublishRequest):
   try{
    const messageId=await createTelegramDispatcher(telegram).publish(
     {chatId:topic.chatId,threadId:topic.threadId},
-    {text:req.text,parseMode:"HTML",buttons:req.buttons,media:req.media});
+    {...(campaignEntities?{text:req.plainCampaignText!,entities:campaignEntities}:{text:req.text,parseMode:"HTML" as const}),buttons:req.buttons,media:req.media},
+    ids=>recordDeliveryMessages(claimed.delivery.id,ids));
    await acknowledgeDelivery(claimed.delivery.id,messageId,req.text);
    return {messageId,chatId:topic.chatId,threadId:topic.threadId};
   }catch(error){

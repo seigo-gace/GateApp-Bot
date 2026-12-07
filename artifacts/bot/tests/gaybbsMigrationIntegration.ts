@@ -2,24 +2,36 @@
  * CI assigns temporary Postgres 16 and a dedicated test database.
  */
 import assert from "node:assert/strict";
+import {backfillRecruitmentCards} from "../src/services/recruitmentCardBackfill.js";
+import {renderRecruitmentPreview,renderRecruitmentCard,type RecruitmentInput} from "../src/services/recruitmentCompose.js";
+import {resolveRecruitmentPanel} from "../src/services/recruitmentPublicView.js";
 import {runMigrations} from "../src/db/migrate.js";
+import {applyPublishedRecruitmentEdit,deletePublishedRecruitment} from "../src/services/recruitmentPublishedEdit.js";
+import {observeRecruitmentContact,refreshNextRecruitmentContact} from "../src/services/recruitmentContactRefresh.js";
 import {pool,closePool,configureGaybbsDatabaseWaits} from "../src/db/index.js";
 import {submitApplication,decideApplication} from "../src/services/announcementApplications.js";
 import {updateRoomState,changeRoomVisibility} from "../src/services/roomLifecycle.js";
 import {projectNextRoomEvent} from "../src/services/announcementRoomEvents.js";
 import {deliverNextAnnouncementNotification} from "../src/services/announcementNotifications.js";
 import type {Telegram} from "telegraf";
+import {handleTumblrEntryBridge,recordTumblrEntryVisit} from "../src/services/tumblrGateEntry.js";
 import {getAuthorizedRoom,listAuthorizedRooms} from "../src/services/roomAccess.js";
 import {createRoom,createAnnouncement,markPostSourcePublished,beginDraft,getDraft} from "../src/services/publicPostRepository.js";
 import {registerPostingHandlers} from "../src/bot/postingHandlers.js";
 import {purgeDisposableAnnouncements,purgeAbandonedDrafts} from "../src/services/announcementPurge.js";
 import {roomStatusMessage,updateNextRoomStatusMessage} from "../src/services/roomPostStatus.js";
 import {finalizeNextRoom} from "../src/services/roomTerminalFinalizer.js";
+import {purgeRoomTerminal} from "../src/services/roomPurge.js";
 import {archiveNextTerminalAnnouncement} from "../src/services/announcementArchive.js";
 import {currentDmTextOwner} from "../src/services/dmInputOwner.js";
 import {claimDelivery,markDeliveryUnknown} from "../src/services/postingDelivery.js";
 import {makeNoticeApplicationLink,makeApplicationLink} from "../src/services/applicationLinks.js";
 import {isNoticeApplicationLink} from "../src/bot/noticeInteractions.js";
+import {registerStartlessNavigationHandlers} from "../src/bot/startlessNavigationHandlers.js";
+import {activateMenuOrigin} from "../src/services/menuOriginRepository.js";
+import {tokenHash} from "../src/services/menuOrigin.js";
+import {startSearchEditor} from "../src/bot/searchHandlers.js";
+import {getSearchSession} from "../src/services/searchRepository.js";
 if(!process.env.DATABASE_URL?.endsWith("/gaybbs_test"))
  throw new Error("INTEGRATION_MUST_USE_GAYBBS_TEST_DB");
 
@@ -110,6 +122,56 @@ try{
    VALUES('announcement',$1,111001,1,$2,'db-room-delivery','sent',87654,
      '[]'::jsonb,'🎬 <b>元の公開ROOM告知</b>・保持する詳細')`,
   [String(linkedId),deliveryTopic.rows[0].topic_id]);
+ // Use only the disposable CI database and synthetic identities.
+ const testLink="GateJoinProof0123456789x";
+ const proofTopic=Number(deliveryTopic.rows[0].topic_id);
+ await pool.query("INSERT INTO tumblr_entry_links(link_id,posting_topic_id,owner_user_id) VALUES($1,$2,111001)",[testLink,proofTopic]);
+ await pool.query("INSERT INTO tumblr_entry_visits(link_id,tg_user_id,initial_membership) VALUES($1,333001,'member'),($1,333002,'unknown'),($1,333003,'not_member')",[testLink]);
+ await pool.query("UPDATE tumblr_entry_visits SET tg_username='ExampleMember' WHERE link_id=$1 AND tg_user_id=333001",[testLink]);
+  const gateProofTelegram={} as Telegram; // these cases never call Telegram
+  const visits=await handleTumblrEntryBridge(gateProofTelegram,
+   {action:"entry_events",destination:String(proofTopic),link_id:testLink,after:"0"},
+   proofTopic,-1002373696859,987654,111001);
+  assert.equal(visits?.verified,true);
+  assert.deepEqual(visits?.events?.map(e=>[e.user_id,e.username]),[["333001","ExampleMember"],["333002",null],["333003",null]]);
+ const readProof=(user:string)=>handleTumblrEntryBridge(gateProofTelegram,
+  {action:"entry_join_status",destination:String(proofTopic),link_id:testLink,user_id:user},
+  proofTopic,-1002373696859,987654,111001);
+ assert.deepEqual(await readProof("333001"),{verified:false,join_status:"existing"});
+ assert.deepEqual(await readProof("333002"),{verified:false,join_status:"unknown"});
+ assert.deepEqual(await readProof("333003"),{verified:false,join_status:"pending"});
+ assert.deepEqual(await readProof("333004"),{verified:false,join_status:"unknown"});
+ await pool.query("INSERT INTO invite_links(target_id,tg_user_id,invite_link,expire_at,used_at) VALUES(987654,333003,'ci-only',NOW()+INTERVAL '1 hour',NOW()-INTERVAL '1 hour')");
+ assert.deepEqual(await readProof("333003"),{verified:false,join_status:"existing"});
+ await pool.query("DELETE FROM invite_links WHERE target_id=987654 AND tg_user_id=333003");
+ await recordTumblrEntryVisit(testLink,333005,"not_member","FirstName",100);
+ await recordTumblrEntryVisit(testLink,333005,"member","Changed",100);
+ await recordTumblrEntryVisit(testLink,333005,"member","Changed",101);
+ await recordTumblrEntryVisit(testLink,333005,"member","Changed",101);
+ const replay=await handleTumblrEntryBridge(gateProofTelegram,
+  {action:"entry_events",destination:String(proofTopic),link_id:testLink,after:"0",include_revisits:true},
+  proofTopic,-1002373696859,987654,111001);
+ assert.deepEqual(replay?.events?.filter(e=>e.user_id==="333005").map(e=>[e.username,e.revisit??false]),[["FirstName",false],["Changed",true]]);
+ const first=(await pool.query("SELECT initial_membership,tg_username FROM tumblr_entry_visits WHERE link_id=$1 AND tg_user_id=333005",[testLink])).rows[0];
+ assert.deepEqual(first,{initial_membership:"not_member",tg_username:"FirstName"});
+ const original=await handleTumblrEntryBridge(gateProofTelegram,
+  {action:"entry_events",destination:String(proofTopic),link_id:testLink,after:"0"},
+  proofTopic,-1002373696859,987654,111001);
+ assert.equal(original?.events?.filter(e=>e.user_id==="333005").length,1);
+ const retiredOp="ab".repeat(32);
+ await pool.query("INSERT INTO tumblr_dm_deliveries(operation_key,posting_topic_id,owner_user_id,recipient_user_id,payload_digest,state,message_id) VALUES($1,$2,111001,333005,'fixture','sent',123)",[retiredOp,proofTopic]);
+ const retire={action:"campaign_retire",destination:String(proofTopic),link_ids:[testLink],operation_keys:[retiredOp]};
+ await assert.rejects(handleTumblrEntryBridge(gateProofTelegram,retire,proofTopic,-1002373696859,987654,111002),/BRIDGE_RETIRE_SCOPE/);
+ assert.deepEqual(await handleTumblrEntryBridge(gateProofTelegram,retire,proofTopic,-1002373696859,987654,111001),{verified:true,retired_links:1,retired_operations:1});
+ assert.deepEqual(await handleTumblrEntryBridge(gateProofTelegram,retire,proofTopic,-1002373696859,987654,111001),{verified:true,retired_links:1,retired_operations:1});
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM tumblr_entry_visits WHERE link_id=$1",[testLink])).rows[0].n,0);
+ assert.deepEqual((await pool.query("SELECT recipient_user_id,message_id,payload_digest FROM tumblr_dm_deliveries WHERE operation_key=$1",[retiredOp])).rows[0],{recipient_user_id:null,message_id:null,payload_digest:"retired"});
+ await assert.rejects(recordTumblrEntryVisit(testLink,333005,"member","Example",987654),/BRIDGE_LINK_CLOSED/);
+ await pool.query("DELETE FROM tumblr_dm_deliveries WHERE operation_key=$1",[retiredOp]);
+ await pool.query("DELETE FROM tumblr_entry_revisits WHERE link_id=$1",[testLink]);
+ await pool.query("DELETE FROM tumblr_entry_visits WHERE link_id=$1",[testLink]);
+ await pool.query("DELETE FROM tumblr_entry_links WHERE link_id=$1",[testLink]);
+ console.log("TUMBLR_GATE_NEW_JOIN_POSTGRES_PROOF=PASS");
  const source=await updateRoomState(111001,roomId,1,"start");
  assert.equal(source.state,"live");
  const consumed=await projectNextRoomEvent();
@@ -149,6 +211,20 @@ try{
  assert.equal(sent?.state,"sent");
  assert.equal(calls.length,1);
  assert.equal(await deliverNextAnnouncementNotification(fake),null);
+ // Exercise the actual projector payload through the actual outbox worker.
+ await pool.query("UPDATE announcement_notifications SET state='pending',sent_at=NULL WHERE event_key=$1",
+  ["room-event:"+source.eventId+":owner:"+linkedId]);
+ const roomNotices:Array<{text:string;extra:unknown}>=[];
+ const roomNoticeBot={sendMessage:async(_user:number,text:string,extra:unknown)=>{
+  roomNotices.push({text,extra});return {message_id:9002};
+ }} as unknown as Telegram;
+ assert.equal((await deliverNextAnnouncementNotification(roomNoticeBot))?.state,"sent");
+ assert.equal(roomNotices.length,1);
+ assert.match(roomNotices[0]!.text,/ROOMが開始/);
+ const keyboard=roomNotices[0]!.extra as {reply_markup:{inline_keyboard:{text:string;callback_data:string;hide?:boolean}[][]}};
+ assert.deepEqual(keyboard.reply_markup.inline_keyboard,[[{text:"🔗 ROOMへ参加",callback_data:"room:join:"+roomId,hide:false}]]);
+ assert.equal(await deliverNextAnnouncementNotification(roomNoticeBot),null);
+ console.log("GAYBBS_ROOM_START_NOTIFICATION_ACTUAL_OUTBOX=PASS");
  await pool.query(
   `INSERT INTO announcement_notifications
     (announcement_id,recipient_user_id,event_key,payload)
@@ -313,8 +389,8 @@ try{
  // Disposable standalone Announcement: terminal/expired rows disappear with
  // application snapshots, notification payloads, tokens and MPB delivery ID.
  const ephemeral=await pool.query(
-  `INSERT INTO announcement_posts(request_key,owner_user_id,kind,text,status)
-   VALUES('db-purge-standalone',888001,'announcement','PRIVATE_ONCE','closed')
+  `INSERT INTO announcement_posts(request_key,owner_user_id,kind,text,status,conditions)
+   VALUES('db-purge-standalone',888001,'announcement','PRIVATE_ONCE','closed','{"media":[]}'::jsonb)
    RETURNING announcement_id`);
  const obsolete=Number(ephemeral.rows[0].announcement_id);
  const active=await pool.query(
@@ -371,10 +447,13 @@ try{
  // Keep the historical Telegram announcement and visibly mark its end.
  // A *fake* Telegram edit proves the exact transport request without touching
  // any real group (deleteMessage and sendMessage remain forbidden).
- const announcedEdits:Array<{messageId:number;text:string}>=[];
+ const announcedEdits:Array<{messageId:number;text:string;method?:string}>=[];
  const archiveBot={
   editMessageText:async(_chat:number,messageId:number,_inline:unknown,text:string)=>{
-   announcedEdits.push({messageId,text});return {message_id:messageId};
+   announcedEdits.push({messageId,text});return {message_id:messageId,chat:{id:_chat}};
+  },
+  editMessageCaption:async(_chat:number,messageId:number,_inline:unknown,text:string)=>{
+   announcedEdits.push({messageId,text,method:"caption"});return {message_id:messageId,chat:{id:_chat}};
   },
   deleteMessage:async()=>{throw new Error("HISTORY_POST_DELETE_FORBIDDEN")},
   sendMessage:async()=>{throw new Error("DUPLICATE_POST_FORBIDDEN")},
@@ -417,9 +496,81 @@ try{
    "SELECT count(*)::int AS n FROM announcement_application_sessions WHERE applicant_user_id=888010"
   )).rows[0].n,0);
  assert.equal((await pool.query(
-   "SELECT count(*)::int AS n FROM posting_deliveries WHERE operation_key='purge-delivery'"
-  )).rows[0].n,0);
+   "SELECT count(*)::int AS n FROM posting_deliveries WHERE operation_key='purge-delivery' AND status='archived' AND owner_delete_kind='notice' AND rendered_text IS NULL AND inline_buttons IS NULL AND telegram_message_id=5678"
+  )).rows[0].n,1);
  assert.equal(await purgeDisposableAnnouncements(),0);
+ // Terminal notice DM children used to prevent the parent DELETE via FK.
+ // Pending delivery and active input must survive; settled children may go.
+ const relayNotice=await pool.query("INSERT INTO announcement_posts(request_key,owner_user_id,kind,text,status) VALUES('debug-relay-purge',888051,'announcement','relay','closed') RETURNING announcement_id");
+ const relayId=Number(relayNotice.rows[0].announcement_id);
+ await pool.query("INSERT INTO notice_dm_sessions(owner_user_id,announcement_id,scope,expires_at) VALUES(888051,$1,'all',NOW()+INTERVAL '30 minutes')",[relayId]);
+ await pool.query("INSERT INTO notice_direct_messages(announcement_id,sender_user_id,recipient_user_id,content,state) VALUES($1,888051,888052,'fixture','needs_reconcile')",[relayId]);
+ await purgeDisposableAnnouncements();
+ assert.equal((await pool.query("SELECT 1 FROM announcement_posts WHERE announcement_id=$1",[relayId])).rows.length,1);
+ await pool.query("UPDATE notice_direct_messages SET state='sent' WHERE announcement_id=$1",[relayId]);
+ await purgeDisposableAnnouncements();
+ assert.equal((await pool.query("SELECT 1 FROM announcement_posts WHERE announcement_id=$1",[relayId])).rows.length,1);
+ await pool.query("UPDATE notice_dm_sessions SET expires_at=NOW()-INTERVAL '1 minute' WHERE announcement_id=$1",[relayId]);
+ await purgeDisposableAnnouncements();
+ for(const table of ["announcement_posts","notice_dm_sessions","notice_direct_messages"])
+  assert.equal((await pool.query("SELECT 1 FROM "+table+" WHERE announcement_id=$1",[relayId])).rows.length,0,table);
+ console.log("NOTICE_RELAY_CLEANUP_WAIT_AND_SETTLED_FK=PASS");
+ // The original anchor and complete media receipt determine the API method.
+ // No synthetic replacement message, media deletion or guessed legacy format.
+ process.env.GAYBBS_ANNOUNCEMENT_ARCHIVE_ENABLED="enabled";
+ for(const [suffix,media,body,ids,method] of [
+  ["photo",[{kind:"photo",fileId:"fixture"}],"画像告知",[6781],"caption"],
+  ["video",[{kind:"video",fileId:"fixture"}],"動画告知",[6782],"caption"],
+  ["album",[{kind:"photo",fileId:"fixture"},{kind:"video",fileId:"fixture"}],"アルバム告知",[6783,6784,6785],"text"],
+  ["long",[{kind:"photo",fileId:"fixture"}],"長".repeat(1025),[6786,6787],"text"],
+  ["unknown",[{kind:"photo",fileId:"fixture"}],"不明な旧告知",[6788,6789],null],
+ ] as const){
+  const source=await pool.query(
+   `INSERT INTO announcement_posts(request_key,owner_user_id,kind,text,status,conditions)
+    VALUES($1,888001,'announcement',$2,'closed',$3::jsonb) RETURNING announcement_id`,
+   ["archive-media-"+suffix,body,JSON.stringify({media})]);
+  await pool.query(
+   `INSERT INTO posting_deliveries(source_type,source_id,owner_user_id,source_revision,posting_topic_id,
+     operation_key,status,telegram_message_id,telegram_message_ids,rendered_text)
+    VALUES('announcement',$1,888001,1,$2,$3,'sent',$4,$5::jsonb,$6)`,
+   [String(source.rows[0].announcement_id),topic.rows[0].topic_id,"archive-media-"+suffix,ids[0],JSON.stringify(ids),body]);
+  const before=announcedEdits.length;
+  const archived=await archiveNextTerminalAnnouncement(archiveBot);
+  assert.equal(archived?.status,method?"archived":"needs_reconcile");
+  assert.equal(announcedEdits.length,before+(method?1:0));
+  if(method){
+   const actual=announcedEdits.at(-1)!;
+   assert.equal(actual.messageId,ids[0]);
+   assert.equal(actual.method??"text",method);
+   assert.equal(actual.text,body+"\\n状態：📌 掲載終了".replace("\\n","\n"));
+  }
+ }
+ // An expired but actively publishing source must not be archived.
+ const addArchiveDebug=async(key:string,status:string,body:string,media:unknown[],msg:number)=>{
+  const source=await pool.query(`INSERT INTO announcement_posts(request_key,owner_user_id,kind,text,status,conditions,expires_at)
+   VALUES($1,888001,'announcement',$2,$3,$4::jsonb,NOW()-INTERVAL '1 minute') RETURNING announcement_id`,
+   [key,body,status,JSON.stringify({media})]);
+  await pool.query(`INSERT INTO posting_deliveries(source_type,source_id,owner_user_id,source_revision,posting_topic_id,
+   operation_key,status,telegram_message_id,telegram_message_ids,rendered_text)
+   VALUES('announcement',$1,888001,1,$2,$3,'sent',$4,$5::jsonb,$6)`,
+   [String(source.rows[0].announcement_id),topic.rows[0].topic_id,key,msg,JSON.stringify([msg]),body]);
+ };
+ await addArchiveDebug("debug-archive-publishing","publishing","公開処理中",[],6790);
+ await addArchiveDebug("debug-archive-overlong","closed","長".repeat(1024),[{kind:"photo",fileId:"fixture"}],6791);
+ await addArchiveDebug("debug-archive-wrong-ack","closed","確認失敗",[],6792);
+ await addArchiveDebug("debug-archive-noop","closed","既に終了",[],6793);
+ const beforeDebug=announcedEdits.length;
+ assert.equal((await archiveNextTerminalAnnouncement(archiveBot))?.status,"needs_reconcile");
+ assert.equal(announcedEdits.length,beforeDebug,"caption overflow must not call Telegram");
+ const wrongAck={...archiveBot,editMessageText:async()=>({message_id:9999,chat:{id:-1002373696859}})} as unknown as Telegram;
+ assert.equal((await archiveNextTerminalAnnouncement(wrongAck))?.status,"needs_reconcile");
+ const noopArchive={...archiveBot,editMessageText:async()=>{throw {response:{error_code:400,description:"Bad Request: message is not modified"}};}} as unknown as Telegram;
+ assert.equal((await archiveNextTerminalAnnouncement(noopArchive))?.status,"archived");
+ assert.equal(await archiveNextTerminalAnnouncement(archiveBot),null);
+ assert.equal((await pool.query("SELECT status FROM posting_deliveries WHERE operation_key='debug-archive-publishing'")).rows[0].status,"sent");
+ delete process.env.GAYBBS_ANNOUNCEMENT_ARCHIVE_ENABLED;
+ console.log("GAYBBS_DB_ARCHIVE_ORIGINAL_TEXT_CAPTION_AND_UNKNOWN_RECEIPT=PASS");
+ console.log("ARCHIVE_INFLIGHT_CAPTION_OVERFLOW_AND_ACK_DEBUG=PASS");
  // Obsolete draft purging is bounded; a live draft is never removed.
  await pool.query(
   `INSERT INTO public_post_drafts(owner_user_id,module,step,data,updated_at)
@@ -445,7 +596,7 @@ try{
  const historicalBot={
   editMessageText:async(chatId:number,messageId:number,_inline:unknown,
     text:string,_options:unknown)=>{
-   edits.push({chatId,messageId,text});return {message_id:messageId};
+   edits.push({chatId,messageId,text});return {message_id:messageId,chat:{id:chatId}};
   },
   deleteMessage:async()=>{throw new Error("HISTORY_DELETE_FORBIDDEN")},
   sendMessage:async()=>{throw new Error("DUPLICATE_PUBLIC_POST_FORBIDDEN")},
@@ -468,6 +619,13 @@ try{
   `UPDATE announcement_notifications SET state='sent'
    WHERE announcement_id=$1 AND state IN ('pending','needs_reconcile')`,[linkedId]);
  process.env.GAYBBS_ROOM_TERMINAL_PURGE_ENABLED="enabled";
+ await pool.query("INSERT INTO notice_dm_sessions(owner_user_id,announcement_id,scope,expires_at) VALUES(111001,$1,'all',NOW()+INTERVAL '30 minutes')",[linkedId]);
+ await pool.query("INSERT INTO notice_direct_messages(announcement_id,sender_user_id,recipient_user_id,content,state) VALUES($1,111001,222001,'fixture','needs_reconcile')",[linkedId]);
+ const terminalRev=Number((await pool.query("SELECT revision FROM room_posts WHERE room_id=$1",[roomId])).rows[0].revision);
+ await assert.rejects(purgeRoomTerminal(111001,roomId,terminalRev,"finish"),/NOTICE_RELAY_NOT_SETTLED/);
+ assert.equal(await finalizeNextRoom(),null,"active relay must defer terminal cleanup");
+ await pool.query("UPDATE notice_direct_messages SET state='sent' WHERE announcement_id=$1",[linkedId]);
+ await pool.query("UPDATE notice_dm_sessions SET expires_at=NOW()-INTERVAL '1 minute' WHERE announcement_id=$1",[linkedId]);
  const purged=await finalizeNextRoom();
  assert.equal(purged,roomId);
  delete process.env.GAYBBS_ROOM_TERMINAL_PURGE_ENABLED;
@@ -476,10 +634,19 @@ try{
   ["SELECT 1 FROM room_source_events WHERE room_id=$1",[roomId]],
   ["SELECT 1 FROM room_status_message_edits WHERE edit_id=$1",[endEdit!.editId]],
   ["SELECT 1 FROM announcement_posts WHERE announcement_id=$1",[linkedId]],
-  ["SELECT 1 FROM posting_deliveries WHERE operation_key=$1",["db-room-delivery"]],
+  ["SELECT 1 FROM notice_dm_sessions WHERE announcement_id=$1",[linkedId]],
+  ["SELECT 1 FROM notice_direct_messages WHERE announcement_id=$1",[linkedId]],
+
  ] as const){
   assert.equal((await pool.query(query,[...params])).rows.length,0,query);
  }
+ const retained=await pool.query("SELECT owner_user_id,telegram_message_id,status,owner_delete_kind,rendered_text,inline_buttons FROM posting_deliveries WHERE operation_key=$1",["db-room-delivery"]);
+ assert.equal(retained.rows.length,1);
+ assert.equal(Number(retained.rows[0].telegram_message_id),87654);
+ assert.equal(retained.rows[0].status,"archived");
+ assert.equal(retained.rows[0].owner_delete_kind,"room");
+ assert.equal(retained.rows[0].rendered_text,null);
+ assert.equal(retained.rows[0].inline_buttons,null);
  assert.equal(edits.length,1,"Telegram terminal edit must remain, no deletion calls");
  console.log("GAYBBS_DB_ROOM_LIVE_END_BADGES_POST_KEPT_DB_PURGED=PASS");
  // Regression: a recruitment may be full before ROOM starts. Its public
@@ -520,6 +687,26 @@ try{
  assert.equal(fullEdit.rows.length,1,
   "filled Announcement must queue existing message edit");
  console.log("GAYBBS_DB_FILLED_RECRUITMENT_ROOM_STATUS=PASS");
+ // Malformed first row must be quarantined rather than rolling back forever.
+ await pool.query("UPDATE posting_deliveries SET inline_buttons='{}'::jsonb WHERE operation_key='db-room-filled-message'");
+ process.env.GAYBBS_ROOM_STATUS_EDIT_ENABLED="enabled";
+ // Isolate this regression from previously queued synthetic fixtures. The
+ // oldest event in the shared integration database is not necessarily this one.
+ const intended=await pool.query("SELECT edit_id FROM room_status_message_edits WHERE room_event_id=$1",[fullStarted.eventId]);
+ assert.equal(intended.rows.length,1);
+ const intendedId=Number(intended.rows[0].edit_id);
+ const otherPending=await pool.query("UPDATE room_status_message_edits SET state='skipped' WHERE state='pending' AND edit_id<>$1 RETURNING edit_id",[intendedId]);
+ try{
+  const badRoomEdit=await updateNextRoomStatusMessage(historicalBot);
+  assert.deepEqual(badRoomEdit,{editId:intendedId,state:"needs_reconcile"});
+  assert.equal((await pool.query("SELECT state FROM room_status_message_edits WHERE edit_id=$1",[intendedId])).rows[0].state,"needs_reconcile");
+  assert.equal(await updateNextRoomStatusMessage(historicalBot),null,"the malformed item cannot be selected repeatedly");
+  assert.equal(edits.length,1,"invalid keyboard must never mutate Telegram");
+ }finally{
+  await pool.query("UPDATE room_status_message_edits SET state='pending' WHERE edit_id=ANY($1::bigint[]) AND state='skipped'",[otherPending.rows.map(x=>x.edit_id)]);
+ }
+ delete process.env.GAYBBS_ROOM_STATUS_EDIT_ENABLED;
+ console.log("ROOM_MALFORMED_QUEUE_ITEM_ISOLATED=PASS");
  // Six-function shared DM: one text input has exactly one most-recent owner.
  // Older drafts are retained for explicit resume, but cannot steal a reply.
  await pool.query(
@@ -744,5 +931,193 @@ try{
  console.log("GAYBBS_DB_NOTICE_REAL_CALLBACK_REPEAT_PUBLICATION=PASS");
  console.log("GAYBBS_DB_NOTICE_ENTRY_OWNER_AND_KIND=PASS");
  console.log("GAYBBS_DB_STANDALONE_NOTICE_PARTICIPATION=PASS");
+ // Migration on real isolated PostgreSQL with fake Telegram: preserve message ID,
+ // full published identity and body, and do not send or delete anything.
+ const legacyInput:RecruitmentInput={mode:"manual",title:"Legacy CI recruitment",body:"body\nsecond line",nickname:"CI user",heightCm:175,weightKg:80,age:40,position:"リバ",purposeCodes:[],placeCodes:[],likeTags:[],loveTags:[]};
+ const legacySource=await pool.query(
+  `INSERT INTO announcement_posts(request_key,owner_user_id,kind,text,status,conditions,purpose_codes,place_codes)
+    VALUES('ci-recruit-backfill',991821,'recruitment',$1,'published',$2::jsonb,'{}','{}') RETURNING announcement_id,revision`,
+  [legacyInput.body,JSON.stringify({...legacyInput,inputMode:"manual"})]);
+ const legacyId=String(legacySource.rows[0].announcement_id);
+ await pool.query(
+  `INSERT INTO posting_deliveries(source_type,source_id,owner_user_id,source_revision,posting_topic_id,operation_key,status,telegram_message_id,inline_buttons,rendered_text)
+    VALUES('announcement',$1,991821,$2,$3,'ci-recruit-backfill-delivery','sent',987654,'[]'::jsonb,$4)`,
+  [legacyId,legacySource.rows[0].revision,publicationTopic,renderRecruitmentPreview(legacyInput)]);
+ let migrated=0;
+ const legacyTelegram={
+  async getChat(id:number){assert.equal(id,991821);return {id,username:"ci_recruitment_owner"};},
+  async editMessageText(chatId:number,messageId:number,_inline:unknown,body:string,extra:any){
+   assert.equal(chatId,-1002373696859);assert.equal(messageId,987654);
+   assert.equal(body,renderRecruitmentCard(legacyInput));assert.equal(extra.parse_mode,"HTML");
+   assert.deepEqual(extra.reply_markup.inline_keyboard.map((r:any)=>r.map((x:any)=>x.text)),[["🪪","🖼️","🎞️","💖","💘"],["連絡する"]]);
+   migrated++;return {message_id:messageId,chat:{id:chatId},reply_markup:extra.reply_markup};
+  },
+  async sendMessage(){throw Error("BACKFILL_MUST_NOT_SEND");},
+  async deleteMessage(){throw Error("BACKFILL_MUST_NOT_DELETE");}
+ } as unknown as Telegram;
+ const dry=await backfillRecruitmentCards(legacyTelegram,true);
+ assert.ok(dry.eligibleReceipts>=1);assert.equal(migrated,0);
+ const changed=await backfillRecruitmentCards(legacyTelegram,false);
+ assert.equal(changed.updatedReceipts,1);assert.equal(migrated,1);
+ const legacyRow=(await pool.query("SELECT conditions,status FROM announcement_posts WHERE announcement_id=$1",[legacyId])).rows[0];
+ assert.equal(legacyRow.status,"published");
+ const resolved=await resolveRecruitmentPanel(legacyRow.conditions.viewToken,-1002373696859,987654);
+ assert.equal(resolved?.basic.nickname,"CI user");
+ assert.equal(resolved?.input.body,legacyInput.body);
+ assert.equal(await resolveRecruitmentPanel(legacyRow.conditions.viewToken,-1002373696859,987655),null);
+ const readback=await backfillRecruitmentCards(legacyTelegram,true);
+ assert.ok(readback.alreadyCurrent>=1);
+ assert.equal((await backfillRecruitmentCards(legacyTelegram,false)).updatedReceipts,0);
+ assert.equal(migrated,1);
+ console.log("GAYBBS_DB_RECRUITMENT_BACKFILL_SAME_MESSAGE_ID_AND_VIEW=PASS");
+ // Use the existing migrated public receipt to test edit/no-effect/uncertain
+ // outcomes. No real Telegram operations or third-party records.
+ const recruitmentOwner=991821,sourceId=Number(legacyId);
+ const recruitmentState=async()=> (await pool.query("SELECT status,revision,text,conditions FROM announcement_posts WHERE announcement_id=$1",[sourceId])).rows[0]!;
+ const priorState=await recruitmentState();
+ const nextRecruitment={...legacyInput,purposeCodes:["サシ"],body:"CI changed body"};
+ let editCalls=0;
+ const editBot={getChat:async(id:number)=>({id,username:"ci_recruitment_owner"}),
+  editMessageText:async(chat:number,msg:number,_inline:unknown,_text:string,extra:any)=>{editCalls++;return {message_id:msg,chat:{id:chat},reply_markup:extra.reply_markup};},
+  sendMessage:async()=>{throw Error("RECRUITMENT_EDIT_MUST_NOT_SEND");}} as unknown as Telegram;
+ await pool.query("UPDATE announcement_posts SET conditions=jsonb_set(conditions,'{viewToken}','\"invalid\"'::jsonb) WHERE announcement_id=$1",[sourceId]);
+ await assert.rejects(applyPublishedRecruitmentEdit(editBot,recruitmentOwner,sourceId,Number(priorState.revision),nextRecruitment),/RECRUITMENT_VIEW_TOKEN_INVALID/);
+ assert.equal((await recruitmentState()).status,"published");
+ assert.equal((await recruitmentState()).revision,priorState.revision);
+ assert.equal(editCalls,0);
+ await pool.query("UPDATE announcement_posts SET conditions=$2::jsonb WHERE announcement_id=$1",[sourceId,JSON.stringify(priorState.conditions)]);
+ const updatedRecruitment=await applyPublishedRecruitmentEdit(editBot,recruitmentOwner,sourceId,Number(priorState.revision),nextRecruitment);
+ assert.equal(updatedRecruitment.messageId,987654);
+ assert.equal(editCalls,1);
+ // The exact same rendered card and buttons need no Telegram edit even when JSONB reorders keys.
+ const unchangedRecruitment=await applyPublishedRecruitmentEdit(editBot,recruitmentOwner,sourceId,updatedRecruitment.sourceRevision,nextRecruitment);
+ assert.equal(editCalls,1);
+ assert.equal((await recruitmentState()).status,"published");
+ // Existing manual/linked recruitment receipt, not the owner's private profile.
+ const beforeContact=await recruitmentState();
+ let actualContact:string|null="ci_new_contact",contactEdits=0;
+ const contactBot={getChat:async(owner:number)=>{assert.equal(owner,recruitmentOwner);return {id:owner,username:actualContact};},
+  editMessageReplyMarkup:async(chat:number,msg:number,_inline:unknown,markup:any)=>{
+   assert.equal(chat,-1002373696859);assert.equal(msg,987654);contactEdits++;
+   assert.deepEqual(markup.inline_keyboard.map((row:any)=>row.map((b:any)=>b.text)),[["🪪","🖼️","🎞️","💖","💘"],["連絡する"]]);
+   assert.equal(markup.inline_keyboard[1][0].url,actualContact?"https://t.me/"+actualContact:undefined);
+   return {chat:{id:chat},message_id:msg,reply_markup:markup};
+  },sendMessage:async()=>{throw Error("NO_SEND")},deleteMessage:async()=>{throw Error("NO_DELETE")}
+ } as unknown as Telegram;
+ assert.equal(await observeRecruitmentContact(recruitmentOwner,actualContact),1);
+ assert.equal(await refreshNextRecruitmentContact(contactBot),"current");
+ assert.equal(contactEdits,1);
+ assert.equal(await observeRecruitmentContact(recruitmentOwner,actualContact),0);
+ assert.equal(await refreshNextRecruitmentContact(contactBot),null);
+ actualContact=null;
+ await observeRecruitmentContact(recruitmentOwner,null);
+ assert.equal(await refreshNextRecruitmentContact(contactBot),"current");
+ assert.equal(contactEdits,2);
+ actualContact="ci_recruitment_owner";
+ await observeRecruitmentContact(recruitmentOwner,actualContact);
+ assert.equal(await refreshNextRecruitmentContact({...contactBot,getChat:async()=>{throw Error("timeout")}}),"pending");
+ assert.equal(contactEdits,2);
+ assert.equal(await refreshNextRecruitmentContact(contactBot),"current");
+ assert.deepEqual(await recruitmentState(),beforeContact);
+ actualContact="ci_uncertain_contact";
+ await observeRecruitmentContact(recruitmentOwner,actualContact);
+ assert.equal(await refreshNextRecruitmentContact({...contactBot,editMessageReplyMarkup:async()=>{throw Error("timeout")}}),"uncertain");
+ assert.equal(await refreshNextRecruitmentContact(contactBot),null);
+ assert.equal((await recruitmentState()).status,"sync_error");
+ assert.equal((await recruitmentState()).revision,beforeContact.revision);
+ assert.equal((await recruitmentState()).text,beforeContact.text);
+ // Disposable fixture restoration: known mocked edit had no external effect.
+ await pool.query("UPDATE announcement_posts SET status='published',contact_refresh_state='current' WHERE announcement_id=$1",[sourceId]);
+ console.log("RECRUITMENT_EXISTING_CONTACT_SAME_MESSAGE_AND_BODY=PASS");
+ const ambiguousEdit={getChat:async(id:number)=>({id,username:"ci_recruitment_owner"}),
+  editMessageText:async()=>{editCalls++;throw Error("ETIMEDOUT");}} as unknown as Telegram;
+ await assert.rejects(applyPublishedRecruitmentEdit(ambiguousEdit,recruitmentOwner,sourceId,unchangedRecruitment.sourceRevision,{...nextRecruitment,body:"uncertain"}),/ETIMEDOUT/);
+ assert.equal((await recruitmentState()).status,"sync_error");
+ assert.equal((await recruitmentState()).text,nextRecruitment.body);
+ assert.equal(editCalls,2);
+ console.log("RECRUITMENT_EDIT_PRE_EFFECT_AND_UNCERTAIN_STATE=PASS");
+ // Synthetic fixture only: simulate the receipt being altered while a delete
+ // is in flight. A confirmed source cancellation must not survive a missing ACK.
+ await pool.query("UPDATE announcement_posts SET status='published' WHERE announcement_id=$1",[sourceId]);
+ let deleteCalls=0;
+ const changedReceiptBot={deleteMessage:async(chatId:number,messageId:number)=>{
+  assert.equal(chatId,-1002373696859);assert.equal(messageId,987654);deleteCalls++;
+  await pool.query("UPDATE posting_deliveries SET status='needs_reconcile' WHERE source_type='announcement' AND source_id=$1",[legacyId]);
+  return true;
+ }} as unknown as Telegram;
+ await assert.rejects(deletePublishedRecruitment(changedReceiptBot,recruitmentOwner,sourceId),/RECRUITMENT_DELETE_RECEIPT_STALE/);
+ assert.equal((await recruitmentState()).status,"sync_error");
+ assert.equal(deleteCalls,1);
+ // Fresh isolated fixture reset, never a production recovery action.
+ await pool.query("UPDATE posting_deliveries SET status='sent' WHERE source_type='announcement' AND source_id=$1",[legacyId]);
+ await pool.query("UPDATE announcement_posts SET status='published' WHERE announcement_id=$1",[sourceId]);
+ const confirmedDeleteBot={deleteMessage:async(chatId:number,messageId:number)=>{
+  assert.equal(chatId,-1002373696859);assert.equal(messageId,987654);deleteCalls++;return true;
+ }} as unknown as Telegram;
+ await deletePublishedRecruitment(confirmedDeleteBot,recruitmentOwner,sourceId);
+ assert.equal((await recruitmentState()).status,"cancelled");
+ assert.equal((await pool.query("SELECT status FROM posting_deliveries WHERE source_type='announcement' AND source_id=$1",[legacyId])).rows[0].status,"deleted");
+ assert.equal(deleteCalls,2);
+ console.log("RECRUITMENT_DELETE_EXACT_ACK=PASS");
+ // Actual L0 search callback + isolated database + shared search wizard.
+ const guideActions:Array<{pattern:RegExp;handler:Function}>=[];
+ registerStartlessNavigationHandlers({action(pattern:RegExp,handler:Function){guideActions.push({pattern,handler});}} as any);
+ const guideAction=guideActions.find(x=>x.pattern.test("gdm:search"))!;
+ const guideUser=991888;
+ let mid=80000;
+ const guideSent:Array<{text:string;rows:any[][]}>=[];
+ const guideTelegram={
+  async sendMessage(chatId:number,text:string,extra:any){
+   assert.equal(chatId,guideUser);guideSent.push({text,rows:extra.reply_markup.inline_keyboard});
+   return {message_id:++mid};
+  },
+  async editMessageText(){throw Error("GUIDE_MUST_DELIVER_NEW_DM");},
+  async editMessageReplyMarkup(){throw Error("GUIDE_MUST_NOT_EDIT_PUBLIC");},
+  async deleteMessage(){throw Error("GUIDE_MUST_NOT_DELETE");}
+ } as unknown as Telegram;
+ const press=async(chatId:number,messageId:number,payload:string)=>{
+  const data="gdm:"+payload;const replies:any[][]=[];
+  await guideAction.handler({from:{id:guideUser},chat:{id:chatId,type:"supergroup"},
+   match:guideAction.pattern.exec(data),callbackQuery:{data,message:{message_id:messageId}},
+   telegram:guideTelegram,answerCbQuery:async(...args:any[])=>{replies.push(args);}});
+  return replies;
+ };
+ const groups=[[-1003847210571,"national"],[-1002373696859,"video"],[-1003770334893,"category"]] as const;
+ let baseRows:string[][]|undefined;
+ for(const [i,[chatId,boardKey]] of groups.entries()){
+  const panel=(await pool.query(`INSERT INTO board_menu_panels(chat_id,message_thread_id,panel_type,message_id,state,pinned,verified_by,verified_at)
+    VALUES($1,8801,'general_guide',8811,'published',TRUE,123,NOW()) RETURNING panel_id`,[chatId])).rows[0].panel_id;
+  const posting=(await pool.query(`INSERT INTO board_menu_panels(chat_id,message_thread_id,panel_type,message_id,state,pinned,verified_by,verified_at)
+    VALUES($1,8802,'posting',8812,'published',TRUE,123,NOW()) RETURNING panel_id`,[chatId])).rows[0].panel_id;
+  await pool.query(`INSERT INTO topic_board_posts(board_key,chat_id,message_thread_id,message_id,state,verified_by)
+    VALUES($1,$2,8801,8813,'published',123)`,[boardKey,chatId]);
+  const searchToken="m_"+String(i+1).repeat(32),helpToken="m_"+String(i+4).repeat(32),postToken="m_"+String(i+7).repeat(32);
+  for(const [token,id,feature] of [[searchToken,panel,"search"],[helpToken,panel,"help"],[postToken,posting,"search"]]){
+   await pool.query("INSERT INTO board_menu_entry_tokens(token_hash,panel_id,feature,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL '1 day')",[tokenHash(String(token).slice(2)),id,feature]);
+  }
+  const before=guideSent.length;
+  for(const [message,payload] of [[8811,searchToken],[8813,searchToken],[8813,"search"],[8812,postToken],[8811,helpToken],[8812,"search"]] as const){
+   assert.deepEqual(await press(chatId,message,payload),[[undefined,{url:"https://t.me/GayBBS_bot?start="+payload,cache_time:0}]]);
+  }
+  assert.equal(guideSent.length,before,"public callback must jump, never push a DM");
+  // Simulate the subsequent private deep-link entry using the real token authority and search editor.
+  for(const payload of [searchToken,postToken,"search"]){
+   if(payload.startsWith("m_")){
+    const origin=await activateMenuOrigin(guideUser,payload);
+    assert.equal(origin.feature,"search");assert.equal(origin.chatId,chatId);
+   }
+   await startSearchEditor(guideTelegram,guideUser,undefined,true);
+   const sent=guideSent.at(-1)!;
+   assert.match(sent.text,/^🔍 検索\/フィルター/);
+   const labels=sent.rows.map(row=>row.map(x=>x.text));
+   baseRows??=labels;assert.deepEqual(labels,baseRows);
+   assert.equal((await getSearchSession(guideUser))?.screenMessageId,mid);
+  }
+  assert.equal(guideSent.length,before+3);
+ }
+ // Compare actual shared DM entry with the guide's rendered editor.
+ await startSearchEditor(guideTelegram,guideUser,undefined,true);
+ assert.deepEqual(guideSent.at(-1)!.rows.map(row=>row.map(x=>x.text)),baseRows);
+ console.log("GAYBBS_DB_GENERAL_GUIDE_SEARCH_JUMP_AND_PRIVATE_EDITOR=PASS");
  console.log("GAYBBS_DB_MIGRATION_AND_APPLICATION_CONCURRENCY=PASS");
 }finally{await closePool();}

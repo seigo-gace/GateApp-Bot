@@ -3,11 +3,14 @@ import {mkdtemp,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {pool} from "../src/db/index.js";
-import {putDraft,getDraft,getProfile,savePrivateDraft,recordProfilePublication,claimProfileRevisionUpdate} from "../src/services/profileRepository.js";
-import {makeProfileViewerButtons,resolvePublishedProfileView} from "../src/services/profilePublicView.js";
+import {putDraft,getDraft,getProfile,savePrivateDraft,recordProfilePublication,claimProfileRevisionUpdate,observeProfileUsername} from "../src/services/profileRepository.js";
+import {makeProfileViewerButtons,resolvePublishedProfileView,verifiedProfileContact} from "../src/services/profilePublicView.js";
 import {applyProfileKeyboardBackfill} from "../src/services/profileKeyboardBackfill.js";
 import {hidePublishedProfile} from "../src/services/profilePublicationControl.js";
+import {findPublicSearchHits} from "../src/services/searchRepository.js";
+import {initialSearchFilters} from "../src/services/searchDomain.js";
 import {revisePublishedProfile} from "../src/services/profilePublicationUpdate.js";
+import {refreshNextProfileContact} from "../src/services/profileContactRefresh.js";
 
 const id=900000000093;
 const prior=process.env.PROFILE_PR_STORAGE_DIR;
@@ -83,7 +86,7 @@ try{
  // Cross-section contract: any optional screen must commit the entire
  // five-part profile, rather than saving only its own fields.
  const full={
-  ...base,hair:"短髪",body:"ガチムチ",region:"東京",area:"新宿",
+  ...base,hair:"短髪",body:"ガチムチ",region:"東京",area:"新宿",purposeCodes:["サシ"],
   likeTags:[{category:"パーツ",tag:"乳首"}],
   loveTags:[{category:"性感帯",tag:"耳"}],
  };
@@ -146,12 +149,39 @@ try{
   const retry=await applyProfileKeyboardBackfill(onlyMarkupTelegram,{limit:100});
   assert.equal(retry.selected,0,"no duplicate edits on published message");
   assert.equal(markupEdits,1);
+  // Identity changes are independent of the profile revision and approval.
+  const beforeIdentity=await getProfile(id);
+  const oldPublic=await resolvePublishedProfileView(token);
+  assert.ok(beforeIdentity&&oldPublic);
+  assert.equal(await observeProfileUsername(id,"new_owner_handle"),true);
+  assert.equal(await observeProfileUsername(id,"new_owner_handle"),false);
+  assert.deepEqual(await getProfile(id),{...beforeIdentity,username:"new_owner_handle"});
+  assert.deepEqual(await resolvePublishedProfileView(token),{...oldPublic,username:"new_owner_handle"});
+  assert.equal(await verifiedProfileContact({getChat:async()=>({id:id+1,type:"private",username:"wrong_person"})} as any,id),null);
+  assert.equal((await getProfile(id))?.username,"new_owner_handle");
+  assert.equal(await verifiedProfileContact({getChat:async()=>{throw Error("timeout")}} as any,id),null);
+  assert.equal((await getProfile(id))?.username,"new_owner_handle");
+  assert.equal(await verifiedProfileContact({getChat:async()=>({id,type:"private"})} as any,id),null);
+  assert.equal((await getProfile(id))?.username,null);
+  assert.equal(await observeProfileUsername(id,"test_user_123"),true);
+  assert.equal(await observeProfileUsername(id+1,"other_owner"),false);
+  await assert.rejects(observeProfileUsername(id,"https://t.me/wrong"),/PROFILE_USERNAME_INVALID/);
+  assert.deepEqual(await getProfile(id),beforeIdentity);
+  console.log("PROFILE_USERNAME_METADATA_ONLY_AND_FRESH_CONTACT=PASS");
 
+  const find=async (filters:Partial<ReturnType<typeof initialSearchFilters>>={})=>
+   (await findPublicSearchHits({...initialSearchFilters(),...filters},0,5,[-1009876543210])).hits;
+  assert.deepEqual((await find({keyword:"テスト",purpose:"サシ",like:full.likeTags[0]!,love:full.loveTags[0]!})).map(x=>x.title),["テスト"]);
+  assert.deepEqual(await findPublicSearchHits(initialSearchFilters(),0,5,[]),{hits:[],hasNext:false});
   // Saving edits leaves the original published snapshot untouched.
-  const edit=await putDraft(id,"appearance",{...full,nickname:"改訂テスト"});
+  const edit=await putDraft(id,"appearance",{...full,nickname:"改訂テスト",age:41,purposeCodes:["旅行"],likeTags:[],loveTags:[]});
   const updated=await savePrivateDraft(id,edit.revision,"test_user_123");
   assert.equal(updated.status,"published");
   assert.equal((await resolvePublishedProfileView(token))?.nickname,"テスト");
+  assert.deepEqual((await find({keyword:"テスト",ageMin:40,ageMax:40,purpose:"サシ",like:full.likeTags[0]!,love:full.loveTags[0]!})).map(x=>x.title),["テスト"]);
+  assert.deepEqual(await find({keyword:"改訂テスト"}),[]);
+  assert.deepEqual(await find({purpose:"旅行"}),[]);
+  assert.deepEqual(await find({ageMin:41,ageMax:41}),[]);
   const nextLinks=await makeProfileViewerButtons(id,updated.revision,topicId);
   const nextToken=nextLinks[0][0].callback_data!.split(":")[2]!;
   assert.equal(await resolvePublishedProfileView(nextToken),null,"unconfirmed edit not public");
@@ -159,6 +189,48 @@ try{
   await pool.query(
    "INSERT INTO gaybbs_feature_release_gates (feature,source_commit,ci_evidence,gserver_runtime_evidence,telegram_e2e_evidence,approved_by,enabled) VALUES ($1,$2,$3,$4,$5,$6,TRUE) ON CONFLICT(feature) DO UPDATE SET enabled=TRUE,ci_evidence=EXCLUDED.ci_evidence,gserver_runtime_evidence=EXCLUDED.gserver_runtime_evidence,telegram_e2e_evidence=EXCLUDED.telegram_e2e_evidence",
    ["profile","0".repeat(40),"CI_TEST_ONLY","CI_TEST_ONLY","CI_TEST_ONLY",1]);
+  // Real PostgreSQL publication-state transitions, with a deterministic Telegram
+  // transport: only existing keyboard edits, no body rewrite or new posts.
+  const oldSnapshot=(await pool.query("SELECT public_snapshot,synced_revision,message_id FROM profile_publications WHERE owner_user_id=$1",[id])).rows[0];
+  let contactEdits=0,liveUsername:string|null="contact_new_handle";
+  const contactBot={
+   getChat:async(owner:number)=>{assert.equal(owner,id);return {id:owner,type:"private",...(liveUsername?{username:liveUsername}:{})};},
+   editMessageReplyMarkup:async(chat:number,msg:number,_inline:unknown,markup:any)=>{
+    assert.equal(chat,-1009876543210);assert.equal(msg,777);contactEdits++;
+    assert.deepEqual(markup.inline_keyboard.map((row:any)=>row.map((b:any)=>b.text)),[["🪪","🖼️","🎞️","💖","💘"],["連絡する"]]);
+    assert.equal(markup.inline_keyboard[1][0].url,liveUsername?"https://t.me/"+liveUsername:undefined);
+    return {chat:{id:chat},message_id:msg,reply_markup:markup};
+   },sendMessage:async()=>{throw Error("NO_SEND")},deleteMessage:async()=>{throw Error("NO_DELETE")}
+  } as any;
+  await observeProfileUsername(id,liveUsername);
+  assert.equal(await refreshNextProfileContact(contactBot),"current");
+  assert.equal(contactEdits,1);
+  assert.equal(await refreshNextProfileContact(contactBot),null);
+  liveUsername=null;
+  await observeProfileUsername(id,null);
+  assert.equal(await refreshNextProfileContact(contactBot),"current");
+  assert.equal(contactEdits,2);
+  assert.deepEqual((await pool.query("SELECT public_snapshot,synced_revision,message_id FROM profile_publications WHERE owner_user_id=$1",[id])).rows[0],oldSnapshot);
+  assert.equal((await resolvePublishedProfileView(token))?.nickname,"テスト");
+  liveUsername="test_user_123";
+  await observeProfileUsername(id,liveUsername);
+  assert.equal(await refreshNextProfileContact({...contactBot,getChat:async()=>{throw Error("timeout")}}),"pending");
+  assert.equal(contactEdits,2);
+  assert.equal(await refreshNextProfileContact(contactBot),"current");
+  assert.equal(contactEdits,3);
+  // Ambiguous Telegram write stays separate from normal content revision.
+  liveUsername="uncertain_handle";
+  await observeProfileUsername(id,liveUsername);
+  assert.equal(await refreshNextProfileContact({...contactBot,editMessageReplyMarkup:async()=>{throw Error("timeout")}}),"uncertain");
+  assert.equal(await refreshNextProfileContact(contactBot),null);
+  assert.equal((await pool.query("SELECT status,contact_refresh_state FROM profile_publications WHERE owner_user_id=$1",[id])).rows[0].status,"sync_error");
+  // Disposable fixture only: explicitly restore the verified starting state
+  // before the existing revision/delete tests. Production never auto-resets.
+  await pool.query("UPDATE profile_publications SET status='published',contact_refresh_state='current',last_error=NULL WHERE owner_user_id=$1",[id]);
+  await observeProfileUsername(id,"test_user_123");
+  liveUsername="test_user_123";
+  assert.equal(await refreshNextProfileContact(contactBot),"current");
+  console.log("PROFILE_EXISTING_CONTACT_REFRESH_EXACT_ID_AND_UNCERTAIN=PASS");
   let revisions=0;
   const fakeUpdateTelegram={
    async getChat(chat:number){return {id:chat,type:"supergroup"}},
@@ -169,7 +241,7 @@ try{
     assert.match(text,/改訂テスト/);
     assert.equal(opts.reply_markup.inline_keyboard[0].length,5);
      assert.equal(opts.reply_markup.inline_keyboard[1][0].text,"連絡する");
-    revisions++;return true;
+    revisions++;return {message_id:msg,chat:{id:chat},reply_markup:opts.reply_markup};
    },
   } as any;
   const changed=await revisePublishedProfile(fakeUpdateTelegram,id,updated,topicId);
@@ -180,15 +252,25 @@ try{
   assert.equal(revisions,1,"unchanged revision must not edit twice");
   assert.equal((await resolvePublishedProfileView(nextToken))?.nickname,"改訂テスト");
   assert.equal(await resolvePublishedProfileView(token),null,"old revision link retired");
+  assert.deepEqual((await find({keyword:"改訂テスト",purpose:"旅行",ageMin:41,ageMax:41})).map(x=>x.title),["改訂テスト"]);
+  assert.deepEqual(await find({purpose:"サシ"}),[]);
+  assert.deepEqual(await find({like:full.likeTags[0]!}),[]);
+  assert.deepEqual(await find({love:full.loveTags[0]!}),[]);
+  await pool.query("UPDATE profile_publications SET public_snapshot=NULL WHERE owner_user_id=$1",[id]);
+  assert.deepEqual(await find(),[],"missing public snapshot must never fall back to owner data");
+  await recordProfilePublication(id,updated.revision,-1009876543210,110,777,updated);
+  process.stdout.write("PROFILE_SEARCH_PUBLIC_SNAPSHOT_ONLY=PASS\n");
   await pool.query("UPDATE profiles SET status='private' WHERE owner_user_id=$1",[id]);
   assert.equal(await resolvePublishedProfileView(nextToken),null,"hidden owner cannot be viewed");
+  assert.deepEqual(await find(),[],"non-public owner excluded");
   // The DM owner-only action redacts or deletes the original post before
   // confirming private state. Transport is a deterministic Telegram stub.
   let edited=0,deleted=0;
   const fakeTelegram={
-   async editMessageText(chat:number,msg:number,_inline:unknown,text:string){
+   async editMessageText(chat:number,msg:number,_inline:unknown,text:string,extra:any){
     assert.equal(chat,-1009876543210);assert.equal(msg,777);
-    assert.match(text,/非公開/);edited++;return true;
+    assert.deepEqual(extra.reply_markup,{inline_keyboard:[]});
+    assert.match(text,/非公開/);edited++;return {message_id:msg,chat:{id:chat}};
    },
    async deleteMessage(chat:number,msg:number){
     assert.equal(chat,-1009876543210);assert.equal(msg,777);
@@ -202,10 +284,19 @@ try{
    "SELECT status FROM profile_publications WHERE owner_user_id=$1 AND chat_id=-1009876543210",[id]);
   assert.equal(state.rows[0].status,"hidden");
   assert.equal((await getProfile(id))?.status,"private");
-  // A new explicit publication can be removed by its original message ID.
+  // Explicit republish restores the same redacted post, even without a revision change.
   const fresh=await getProfile(id);
   assert.ok(fresh);
-  await recordProfilePublication(id,fresh.revision,-1009876543210,110,777,fresh);
+  assert.deepEqual(await find(),[]);
+  const republished=await revisePublishedProfile(fakeUpdateTelegram,id,fresh,topicId);
+  assert.deepEqual(republished,{updated:true,chatId:-1009876543210,threadId:110,messageId:777});
+  assert.equal(revisions,2);
+  assert.equal((await resolvePublishedProfileView(nextToken))?.nickname,"改訂テスト");
+  assert.equal((await find({keyword:"改訂テスト"})).length,1);
+  assert.equal((await revisePublishedProfile(fakeUpdateTelegram,id,fresh,topicId))?.updated,false);
+  assert.equal(revisions,2);
+  process.stdout.write("PROFILE_REPUBLISH_SAME_MESSAGE=PASS\n");
+  // A new explicit publication can be removed by its original message ID.
   await hidePublishedProfile(fakeTelegram,id,-1009876543210,110,"delete");
   assert.equal(deleted,1);
   assert.equal((await getProfile(id))?.status,"private");

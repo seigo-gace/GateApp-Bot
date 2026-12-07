@@ -4,6 +4,13 @@ export async function runMigrations(): Promise<void> {
   const client = await pool.connect();
   try {
     await client.query(`
+      CREATE TABLE IF NOT EXISTS gaybbs_spoiler_notices (
+        chat_id BIGINT NOT NULL CHECK(chat_id IN (-1003847210571,-1002373696859,-1003770334893)),
+        source_key TEXT NOT NULL, owner_user_id BIGINT NOT NULL,
+        sender JSONB NOT NULL, notice_id BIGINT, expires_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY(chat_id,source_key), UNIQUE(chat_id,notice_id)
+      );
+      CREATE INDEX IF NOT EXISTS gaybbs_spoiler_notices_expiry ON gaybbs_spoiler_notices(expires_at);
       CREATE TABLE IF NOT EXISTS gaybbs_bug_reports (
         id BIGSERIAL PRIMARY KEY,
         owner_user_id BIGINT NOT NULL CHECK(owner_user_id > 0),
@@ -110,6 +117,12 @@ export async function runMigrations(): Promise<void> {
       );
       ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS public_snapshot JSONB;
       ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS pending_revision INTEGER;
+      ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS removed_by_delete BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS contact_refresh_state TEXT NOT NULL DEFAULT 'current'
+        CHECK(contact_refresh_state IN ('current','pending','attempted','uncertain'));
+      ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS contact_refresh_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+      CREATE INDEX IF NOT EXISTS profile_contact_refresh_pending_idx
+        ON profile_publications(contact_refresh_at) WHERE contact_refresh_state='pending' AND status='published';
       CREATE INDEX IF NOT EXISTS profile_pub_status_idx
         ON profile_publications(status);
       CREATE TABLE IF NOT EXISTS profile_view_links (
@@ -320,6 +333,51 @@ export async function runMigrations(): Promise<void> {
         UNIQUE (board_key,purpose,chat_id,message_thread_id),
         CHECK (NOT enabled OR (verified_at IS NOT NULL AND verified_by IS NOT NULL))
       );
+      -- Telegram transport receipts only; campaign/reward ownership remains Tumblr.
+      CREATE TABLE IF NOT EXISTS tumblr_entry_links (
+        link_id TEXT PRIMARY KEY CHECK(link_id ~ '^[A-Za-z0-9_-]{24}$'),
+        posting_topic_id BIGINT NOT NULL REFERENCES posting_topics(topic_id),
+        owner_user_id BIGINT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      ALTER TABLE tumblr_entry_links ADD COLUMN IF NOT EXISTS notification_only BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE tumblr_entry_links ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
+      CREATE TABLE IF NOT EXISTS tumblr_entry_visits (
+        event_seq BIGSERIAL PRIMARY KEY,
+        link_id TEXT NOT NULL REFERENCES tumblr_entry_links(link_id),
+        tg_user_id BIGINT NOT NULL CHECK(tg_user_id>0),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE(link_id,tg_user_id)
+      );
+      ALTER TABLE tumblr_entry_visits ADD COLUMN IF NOT EXISTS initial_membership TEXT NOT NULL DEFAULT 'unknown' CHECK(initial_membership IN ('member','not_member','unknown'));
+      ALTER TABLE tumblr_entry_visits ADD COLUMN IF NOT EXISTS tg_username TEXT;
+      CREATE INDEX IF NOT EXISTS tumblr_entry_visit_cursor ON tumblr_entry_visits(link_id,event_seq);
+      ALTER TABLE tumblr_entry_visits ADD COLUMN IF NOT EXISTS first_update_id BIGINT;
+      -- Reopen requests are transport events only, never replacement join proof.
+      CREATE TABLE IF NOT EXISTS tumblr_entry_revisits (
+        event_seq BIGINT PRIMARY KEY DEFAULT nextval('tumblr_entry_visits_event_seq_seq'),
+        link_id TEXT NOT NULL,
+        tg_user_id BIGINT NOT NULL,
+        update_id BIGINT NOT NULL CHECK(update_id>=0),
+        tg_username TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        FOREIGN KEY(link_id,tg_user_id) REFERENCES tumblr_entry_visits(link_id,tg_user_id),
+        UNIQUE(link_id,tg_user_id,update_id)
+      );
+      CREATE INDEX IF NOT EXISTS tumblr_entry_revisit_cursor ON tumblr_entry_revisits(link_id,event_seq);
+      CREATE TABLE IF NOT EXISTS tumblr_dm_deliveries (
+        operation_key TEXT PRIMARY KEY CHECK(operation_key ~ '^[0-9a-f]{64}$'),
+        posting_topic_id BIGINT NOT NULL REFERENCES posting_topics(topic_id),
+        owner_user_id BIGINT NOT NULL,
+        recipient_user_id BIGINT NOT NULL CHECK(recipient_user_id>0),
+        payload_digest TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('sending','sent','needs_reconcile')),
+        message_id BIGINT,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        CHECK(state<>'sent' OR message_id IS NOT NULL)
+      );
+      ALTER TABLE tumblr_dm_deliveries ALTER COLUMN recipient_user_id DROP NOT NULL;
+      ALTER TABLE tumblr_dm_deliveries ADD COLUMN IF NOT EXISTS retired_at TIMESTAMPTZ;
       CREATE TABLE IF NOT EXISTS posting_deliveries (
         delivery_id BIGSERIAL PRIMARY KEY,
         source_type TEXT NOT NULL CHECK (source_type IN ('profile','room','announcement','link')),
@@ -338,6 +396,11 @@ export async function runMigrations(): Promise<void> {
 
       ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS inline_buttons JSONB;
       ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS rendered_text TEXT;
+      ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS telegram_message_ids JSONB;
+      ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS telegram_deleted_message_ids JSONB;
+      ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS owner_delete_kind TEXT;
+      ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS owner_delete_revision INTEGER;
+      ALTER TABLE posting_deliveries ADD COLUMN IF NOT EXISTS owner_delete_expected_count INTEGER;
 
       CREATE TABLE IF NOT EXISTS public_post_drafts (
         owner_user_id BIGINT NOT NULL,
@@ -451,6 +514,12 @@ export async function runMigrations(): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE announcement_posts ADD COLUMN IF NOT EXISTS contact_refresh_state TEXT NOT NULL DEFAULT 'current'
+        CHECK(contact_refresh_state IN ('current','pending','attempted','uncertain','blocked'));
+      ALTER TABLE announcement_posts ADD COLUMN IF NOT EXISTS contact_desired_username TEXT;
+      ALTER TABLE announcement_posts ADD COLUMN IF NOT EXISTS contact_refresh_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+      CREATE INDEX IF NOT EXISTS recruitment_contact_refresh_pending_idx
+        ON announcement_posts(contact_refresh_at) WHERE contact_refresh_state='pending' AND status='published' AND kind='recruitment';
       CREATE TABLE IF NOT EXISTS announcement_applications (
         application_id BIGSERIAL PRIMARY KEY,
         announcement_id BIGINT NOT NULL REFERENCES announcement_posts(announcement_id),

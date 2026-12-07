@@ -7,6 +7,8 @@ import {applicationTokenHash} from "../services/applicationLinks.js";
 import {submitApplication,decideApplication} from "../services/announcementApplications.js";
 import {escapeProfileHtml} from "../services/profileCore.js";
 import {removeUserWizardInput,showWizardScreen} from "../services/dmWizardScreen.js";
+import {deletePublishedNotice,noticeDeletionAvailable} from "../services/noticePublishedDeletion.js";
+import {styledInlineButton} from "../services/inlineButtonStyle.js";
 
 type NoticeEntry={id:number;owner:number;text:string;participation:"none"|"public"|"approved_only";
  status:string;accept:boolean;deadline:Date|null};
@@ -77,6 +79,7 @@ async function showNoticeOwner(telegram:Telegram,owner:number,id:number,screenId
     Markup.button.callback("🙋 応募者を見る",`notice:owner:list:${id}:0:waiting`)],
    [Markup.button.callback("✉️ 一斉DM",`notice:owner:broadcast:${id}:all`),
     Markup.button.callback("📨 DM履歴",`notice:owner:history:${id}`)],
+   ...(await noticeDeletionAvailable(owner,id)?[[styledInlineButton("🗑 削除","notice:owner:delete:"+id,"danger")]]:[]),
   ]));
 }
 function safeName(snapshot:unknown):string{
@@ -128,6 +131,40 @@ async function setDm(t:Telegram,user:number,notice:number,recipient:number|null,
    [user,shown.messageId]);
 }
 export function registerNoticeInteractionHandlers(bot:Telegraf):void{
+ bot.action(/^notice:owner:(delete|deleteconfirm):(\d+)$/,async ctx=>{
+  if(ctx.chat?.type!=="private")return;
+  const id=Number(ctx.match[2]),owner=ctx.from.id;
+  if(!await noticeDeletionAvailable(owner,id)){
+   await ctx.answerCbQuery("対象の投稿を確認できません");return;
+  }
+  if(ctx.match[1]==="delete"){
+   await ctx.answerCbQuery("この公開投稿を削除しますか？");
+   await ctx.editMessageReplyMarkup(Markup.inlineKeyboard([
+     [styledInlineButton("🗑 削除する","notice:owner:deleteconfirm:"+id,"danger")],
+     [Markup.button.callback("↩ 戻る","notice:owner:deleteback:"+id)]
+    ]).reply_markup);return;
+  }
+  await ctx.answerCbQuery("投稿を削除しています");
+  try{
+   await deletePublishedNotice(ctx.telegram,owner,id);
+   await ctx.editMessageText("✅ 告知/予告の公開投稿を削除しました。");
+  }catch{
+   await ctx.editMessageText("⚠️ 削除結果を確認できません。未確認の投稿は自動再実行しません。");
+  }
+ });
+ bot.action(/^notice:owner:deleteback:(\d+)$/,async ctx=>{
+  if(ctx.chat?.type!=="private")return;
+  const id=Number(ctx.match[1]),owner=ctx.from.id;
+  if(!await noticeDeletionAvailable(owner,id)){await ctx.answerCbQuery("対象の投稿を確認できません");return;}
+  await ctx.answerCbQuery();
+  await ctx.editMessageReplyMarkup(Markup.inlineKeyboard([
+   [Markup.button.callback("👥 参加者を見る",`notice:owner:list:${id}:0:accepted`),
+    Markup.button.callback("🙋 応募者を見る",`notice:owner:list:${id}:0:waiting`)],
+   [Markup.button.callback("✉️ 一斉DM",`notice:owner:broadcast:${id}:all`),
+    Markup.button.callback("📨 DM履歴",`notice:owner:history:${id}`)],
+   [styledInlineButton("🗑 削除","notice:owner:delete:"+id,"danger")]
+  ]).reply_markup);
+ });
  bot.action(/^notice:join:([A-Za-z0-9_-]{32})$/,async ctx=>{
   if(ctx.chat?.type!=="private")return;
   await ctx.answerCbQuery();

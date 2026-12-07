@@ -23,6 +23,23 @@ function ownerId(id: number): number {
   if (!Number.isSafeInteger(id) || id <= 0) throw new Error("INVALID_PROFILE_OWNER");
   return id;
 }
+/** Username is mutable identity metadata, not a profile content revision.
+ * An authenticated Telegram actor can update only its own existing record. */
+export async function observeProfileUsername(id:number,username:unknown):Promise<boolean>{
+ ownerId(id);
+ if(username!==null&&username!==undefined&&(typeof username!=="string"||!(/^[A-Za-z0-9_]{5,32}$/).test(username)))
+  throw Error("PROFILE_USERNAME_INVALID");
+ const result=await pool.query(
+  `WITH changed AS (
+    UPDATE profiles SET username=$2 WHERE owner_user_id=$1 AND status IN ('private','published')
+      AND username IS DISTINCT FROM $2 RETURNING owner_user_id
+   ), queued AS (
+    UPDATE profile_publications pub SET contact_refresh_state='pending',contact_refresh_at=NOW()
+    FROM changed WHERE pub.owner_user_id=changed.owner_user_id AND pub.status='published'
+      AND pub.contact_refresh_state IN ('current','pending') RETURNING pub.owner_user_id
+   ) SELECT owner_user_id FROM changed`,[id,username??null]);
+ return result.rows.length===1;
+}
 /** Cancel only the active draft; never delete the saved profile. */
 export async function discardDraft(id: number, expectedRevision: number): Promise<boolean> {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) throw new Error("PROFILE_DRAFT_STALE");
@@ -160,6 +177,7 @@ export async function savePrivateDraft(id: number, revision: number,
     const numberedMedia=numberProfileMedia(p.media);
     const nextMediaId=Math.max(p.mediaNextId??1,...numberedMedia.map(item=>(item.itemId??0)+1),1);
     if(!Number.isSafeInteger(nextMediaId))throw Error("PROFILE_MEDIA_ID_INVALID");
+    const priorIdentity=await client.query("SELECT username FROM profiles WHERE owner_user_id=$1 FOR UPDATE",[id]);
     const saved = await client.query(
       `INSERT INTO profiles (owner_user_id,nickname,username,height_cm,weight_kg,age,position,hair,body,region,area,pr,pr_ref,media_next_id,profile_context,status)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULL,$12,$13,$14::jsonb,'private')
@@ -175,6 +193,8 @@ export async function savePrivateDraft(id: number, revision: number,
       [id,p.nickname,username,p.heightCm,p.weightKg,p.age,p.position,p.hair??null,p.body??null,p.region??null,p.area??null,p.prRef??null,nextMediaId,context,contextProvided]
     );
     if (!saved.rows.length) throw new Error("PROFILE_SAVE_NOT_ALLOWED");
+    if(priorIdentity.rows.length===1&&priorIdentity.rows[0].username!==username)
+     await client.query("UPDATE profile_publications SET contact_refresh_state='pending',contact_refresh_at=NOW() WHERE owner_user_id=$1 AND status='published' AND contact_refresh_state IN ('current','pending')",[id]);
     if(p.likeTags!==undefined||p.loveTags!==undefined){
       const catalog=LIKE_CATEGORIES.flatMap(category=>category.items.map((tag,i)=>({
         category:category.name,tag,ordinal:i+1,
@@ -239,14 +259,14 @@ export async function savePrivateDraft(id: number, revision: number,
  * publishing again is NOT a recovery action.
  */
 export type ProfilePublicationRow={
- chatId:number;threadId:number;messageId:number;status:string;syncedRevision:number;
+ chatId:number;threadId:number;messageId:number;status:string;syncedRevision:number;removedByDelete?:boolean;
 };
 export async function listProfilePublications(id:number):Promise<ProfilePublicationRow[]>{
  const r=await pool.query(
-  "SELECT chat_id,thread_id,message_id,status,synced_revision FROM profile_publications WHERE owner_user_id=$1 ORDER BY chat_id,thread_id",
+  "SELECT chat_id,thread_id,message_id,status,synced_revision,removed_by_delete FROM profile_publications WHERE owner_user_id=$1 ORDER BY chat_id,thread_id",
   [ownerId(id)]);
  return r.rows.map(x=>({chatId:Number(x.chat_id),threadId:Number(x.thread_id),
-  messageId:Number(x.message_id),status:String(x.status),syncedRevision:Number(x.synced_revision)}));
+  messageId:Number(x.message_id),status:String(x.status),syncedRevision:Number(x.synced_revision),removedByDelete:x.removed_by_delete===true}));
 }
 export async function recordProfilePublication(
  id:number,revision:number,chatId:number,threadId:number,messageId:number,
@@ -265,21 +285,22 @@ export async function recordProfilePublication(
   const p=await c.query(
    `UPDATE profiles SET status='published',updated_at=NOW()
     WHERE owner_user_id=$1 AND revision=$2 AND status IN ('private','published')
-    RETURNING owner_user_id`,[id,revision]);
+    RETURNING owner_user_id,username`,[id,revision]);
   if(p.rows.length!==1)throw new Error("PROFILE_REVISION_CHANGED_AFTER_SEND");
   const updated=await c.query(
    `INSERT INTO profile_publications
       (owner_user_id,chat_id,thread_id,message_id,status,synced_revision,
-       public_snapshot,pending_revision,updated_at)
-    VALUES($1,$2,$3,$4,'published',$5,$6::jsonb,NULL,NOW())
+       public_snapshot,pending_revision,updated_at,contact_refresh_state,contact_refresh_at)
+    VALUES($1,$2,$3,$4,'published',$5,$6::jsonb,NULL,NOW(),$7,NOW())
     ON CONFLICT(owner_user_id,chat_id,thread_id) DO UPDATE SET
       message_id=EXCLUDED.message_id,status='published',
       synced_revision=EXCLUDED.synced_revision,public_snapshot=EXCLUDED.public_snapshot,
-      pending_revision=NULL,last_error=NULL,updated_at=NOW()
+      pending_revision=NULL,last_error=NULL,removed_by_delete=FALSE,updated_at=NOW(),
+      contact_refresh_state=EXCLUDED.contact_refresh_state,contact_refresh_at=NOW()
     WHERE profile_publications.synced_revision IS NULL OR
       profile_publications.synced_revision<=EXCLUDED.synced_revision
     RETURNING owner_user_id`,
-   [id,chatId,threadId,messageId,revision,JSON.stringify(snapshot)]);
+   [id,chatId,threadId,messageId,revision,JSON.stringify(snapshot),p.rows[0].username===current.username?'current':'pending']);
   if(updated.rows.length!==1)throw Error("PROFILE_PUBLICATION_STALE");
   // Public media is permitted only after explicit source+destination consent,
   // never merely because the profile was privately saved.
@@ -303,8 +324,10 @@ export async function claimProfileRevisionUpdate(
  const r=await pool.query(
   `UPDATE profile_publications SET status='sync_error',pending_revision=$4,
    last_error='RECONCILE_REQUIRED_IF_AMBIGUOUS',updated_at=NOW()
-   WHERE owner_user_id=$1 AND chat_id=$2 AND thread_id=$3 AND status='published'
-     AND synced_revision<$4 AND message_id IS NOT NULL
+   WHERE owner_user_id=$1 AND chat_id=$2 AND thread_id=$3
+     AND ((status='published' AND synced_revision<$4)
+       OR (status='hidden' AND removed_by_delete=FALSE AND synced_revision<=$4))
+     AND message_id IS NOT NULL
      AND EXISTS(SELECT 1 FROM profiles WHERE owner_user_id=$1 AND revision=$4)
    RETURNING message_id`,
   [id,chatId,threadId,revision]);

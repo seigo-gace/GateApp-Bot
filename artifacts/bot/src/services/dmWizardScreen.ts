@@ -24,6 +24,18 @@ export function wizardEditFailureKind(error:unknown):"unchanged"|"rejected"|"unc
  return "uncertain";
 }
 
+/** A Rich Message may require a fresh send even when ordinary text edits
+ * work. Only a definite Telegram 400 permits the same payload to be sent
+ * as a replacement. Never retry after rate limits or uncertain transport. */
+export function richWizardEditFailureKind(error:unknown):"unchanged"|"rejected"|"uncertain"{
+ const ordinary=wizardEditFailureKind(error);
+ if(ordinary!=="uncertain")return ordinary;
+ const e=error as {message?:unknown;response?:{error_code?:unknown;description?:unknown}}|null;
+ if(e?.response?.error_code===400)return "rejected";
+ if(!e?.response&&/^400:\s*bad request:/i.test(String(e?.message??"")))return "rejected";
+ return "uncertain";
+}
+
 export async function showWizardScreen(
  telegram:Telegram, chatId:number, previousMessageId:number|undefined,
  text:string, keyboard?:WizardKeyboard, parseMode?:"HTML",

@@ -21,3 +21,14 @@ test("message URL numeric suffix cannot be accepted as unverified topic",()=>{
 test("ambiguous duplicate destinations never fan out",()=>{
  assert.throws(()=>resolvePostingTopics([sample,{...sample,id:2}],"video_chat","profile"),/DUPLICATE/);
 });
+
+import {bindingThreadId} from "../src/services/topicRouting.js";
+test("only actual forum announcement root can bind missing thread as General",()=>{
+ assert.equal(bindingThreadId("announcement",true,undefined,false),1);
+ assert.equal(bindingThreadId("announcement",true,1,true),1);
+ assert.equal(bindingThreadId("announcement",true,42,true),42);
+ for(const purpose of ["profile","room","link"] as const)assert.equal(bindingThreadId(purpose,true,undefined,false),undefined);
+ assert.equal(bindingThreadId("announcement",false,undefined,false),undefined);
+ assert.equal(bindingThreadId("announcement",true,undefined,true),undefined);
+ for(const invalid of [null,0,-1,1.5,"1"])assert.equal(bindingThreadId("announcement",true,invalid,false),undefined);
+});

@@ -45,11 +45,15 @@ jobs:
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
           docker cp "$container:/app/gaybbs.mjs" /tmp/gaybbs-ci-bundle/gaybbs.mjs
           docker cp "$container:/app/backfillExistingProfileKeyboards.mjs" /tmp/gaybbs-ci-bundle/backfillExistingProfileKeyboards.mjs
+          docker cp "$container:/app/backfillExistingRecruitmentCards.mjs" /tmp/gaybbs-ci-bundle/backfillExistingRecruitmentCards.mjs
+          node --check /tmp/gaybbs-ci-bundle/backfillExistingRecruitmentCards.mjs
           node --check /tmp/gaybbs-ci-bundle/gaybbs.mjs
           docker cp "$container:/app/refreshStartlessExistingPosts.mjs" /tmp/gaybbs-ci-bundle/refreshStartlessExistingPosts.mjs
           node --check /tmp/gaybbs-ci-bundle/backfillExistingProfileKeyboards.mjs
           node --check /tmp/gaybbs-ci-bundle/refreshStartlessExistingPosts.mjs
           docker cp "$container:/app/notice-codecs" /tmp/gaybbs-ci-bundle/notice-codecs
+          docker cp "$container:/app/node_modules" /tmp/gaybbs-ci-bundle/node_modules
+          (cd /tmp/gaybbs-ci-bundle && tar -czf telegram-runtime-node-modules.tar.gz node_modules && rm -r node_modules && sha256sum telegram-runtime-node-modules.tar.gz > telegram-runtime-node-modules.sha256)
           docker run --rm --network none --entrypoint /usr/bin/dwebp gaybbs:ci -version
           docker run --rm --network none --entrypoint sh gaybbs:ci -ec 'printf "%s" UklGRhwAAABXRUJQVlA4TBAAAAAvA8AAAAfQyP5H/wMR0f8A | base64 -d > /tmp/notice.webp; dwebp /tmp/notice.webp -o /tmp/notice.png; node -e "const b=require(\"fs\").readFileSync(\"/tmp/notice.png\");if(b.readUInt32BE(0)!==0x89504e47||b.readUInt32BE(16)!==4||b.readUInt32BE(20)!==4)process.exit(1)"'
           echo NOTICE_WEBP_DECODE=PASS
@@ -61,8 +65,11 @@ jobs:
           path: |
             /tmp/gaybbs-ci-bundle/gaybbs.mjs
             /tmp/gaybbs-ci-bundle/backfillExistingProfileKeyboards.mjs
+            /tmp/gaybbs-ci-bundle/backfillExistingRecruitmentCards.mjs
             /tmp/gaybbs-ci-bundle/refreshStartlessExistingPosts.mjs
             /tmp/gaybbs-ci-bundle/notice-codecs/
             /tmp/gaybbs-ci-bundle/notice-codecs.sha256
+            /tmp/gaybbs-ci-bundle/telegram-runtime-node-modules.tar.gz
+            /tmp/gaybbs-ci-bundle/telegram-runtime-node-modules.sha256
           if-no-files-found: error
           retention-days: 2

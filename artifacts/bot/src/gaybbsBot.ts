@@ -3,8 +3,19 @@ import https from "node:https";
 import { BOT_TOKEN } from "./config/env.js";
 import {installPollingTransport} from "./services/telegramPollingTransport.js";
 import {ActorQueue,boundTelegramCalls} from "./services/runtimeReliability.js";
+import {openGayBbsMessageMutation,installGayBbsMessageMutation} from "./services/telegramMessageMutation.js";
 import { Markup, Telegraf } from "telegraf";
+import {registerSpoilerModeration,startSpoilerNoticeCleanup,isUnspoileredMedia} from "./bot/spoilerModeration.js";
+import iphoneGuide from "../assets/spoiler-guides/spoiler_ui_v3_01_iPhone.png";
+import ipadGuide from "../assets/spoiler-guides/spoiler_ui_v3_02_iPad.png";
+import androidGuide from "../assets/spoiler-guides/spoiler_ui_v3_03_Android.png";
+import web_aGuide from "../assets/spoiler-guides/spoiler_ui_v3_04_Web_A.png";
+import web_kGuide from "../assets/spoiler-guides/spoiler_ui_v3_05_Web_K.png";
+import desktopGuide from "../assets/spoiler-guides/spoiler_ui_v3_06_Desktop.png";
 import { registerProfileHandlers } from "./bot/profileHandlers.js";
+import {observeProfileUsername} from "./services/profileRepository.js";
+import {observeRecruitmentContact} from "./services/recruitmentContactRefresh.js";
+import {BOARD_GROUP_CHAT_IDS} from "./services/topicRouting.js";
 import {registerStartlessNavigationHandlers} from "./bot/startlessNavigationHandlers.js";
 import {registerCompactProfileHandlers,startCompactProfileEditor,returnFromCompactAppearance} from "./bot/profileCompactHandlers.js";
 import {registerProfileViewerHandlers,startProfileViewer} from "./bot/profileViewerHandlers.js";
@@ -13,6 +24,7 @@ import {parseProfileViewerPayload} from "./services/profilePublicView.js";
 import { registerPostingHandlers, startRoomEditor, startAnnouncementEditor, startLinkEditor } from "./bot/postingHandlers.js";
 import {registerCompactRecruitmentHandlers,startCompactRecruitmentEditor} from "./bot/recruitmentHandlers.js";
 import {registerLinkInlineHandlers} from "./bot/linkInlineHandlers.js";
+import {readLinkShare} from "./services/linkInlineShare.js";
 import {registerPostingMenuUtilityHandlers,startPostingMenuUtility} from "./bot/postingMenuUtilityHandlers.js";
 import { registerTopicBindingHandlers } from "./bot/topicBindingHandlers.js";
 import { registerGeneralGuideHandlers } from "./bot/generalGuideHandlers.js";
@@ -26,6 +38,7 @@ import {registerNoticeInteractionHandlers,isNoticeApplicationLink,startNoticeApp
 import {resolveRoomJoinLink,roomJoinDenialReason} from "./services/roomJoinLinks.js";
 import { runMigrations } from "./db/migrate.js";
 import { closePool } from "./db/index.js";
+import {readGaybbsProductionConfigIssues} from "./services/gaybbsProductionConfig.js";
 import {startGayBbsWorkers} from "./services/gaybbsWorkers.js";
 import { activateMenuOrigin } from "./services/menuOriginRepository.js";
 import {startGayBbsAdmission,registerGayBbsApprovalHandlers} from "./modules/gaybbsApproval/handlers.js";
@@ -35,6 +48,7 @@ import {handleOnlineGateStart,registerOnlineGateCheckHandler} from "./services/o
 import {pool,configureGaybbsDatabaseWaits} from "./db/index.js";
 import {registerBugReportHandlers,startBugReport,startBugReportDeliveryWorker} from "./bot/bugReportHandlers.js";
 import {startTumblrBridge} from "./services/tumblrBridgeServer.js";
+import { handleTumblrEntryStart } from "./services/tumblrGateEntry.js";
 import {
   BARE_START_POSTING_TEXT,
   bareStartPostingExtra,
@@ -56,12 +70,25 @@ async function main():Promise<void>{
  if(me.username?.toLowerCase()!=="gaybbs_bot"||me.id===8086265383)
   throw new Error("GAYBBS_BOT_IDENTITY_MISMATCH");
  bot.botInfo=me;
+ const mutation=await openGayBbsMessageMutation(BOT_TOKEN);
+ if(mutation)installGayBbsMessageMutation(bot.telegram,mutation.mutate);
+ // Diagnostics only: preserve existing optional feature release gates.
+ const configIssues=readGaybbsProductionConfigIssues();
+ if(configIssues.length)console.warn("GAYBBS_PRODUCTION_CONFIG_DRIFT",configIssues.join(","));
+ else console.log("GAYBBS_PRODUCTION_CONFIG_READBACK=PASS");
+ console.log("GAYBBS_MTPROTO_AUTH_READY="+(mutation?"YES":"NO"));
  configureGaybbsDatabaseWaits();
  await runMigrations();
  const queue=new ActorQueue();
+ const observeIdentity=async(actor:number,username:string|null)=>{
+  const results=await Promise.allSettled([observeProfileUsername(actor,username),observeRecruitmentContact(actor,username)]);
+  if(results.some(r=>r.status==="rejected"))console.warn("GAYBBS_IDENTITY_OBSERVE_FAILED");
+ };
  const settling=new Map<number,Promise<void>>();
  bot.use(async(ctx,next)=>{
   boundTelegramCalls(ctx.telegram);
+  if(mutation)installGayBbsMessageMutation(ctx.telegram,mutation.mutate,
+   ctx.message&&ctx.chat&&(ctx.chat.type==="private"||isUnspoileredMedia(ctx.message))?{chatId:ctx.chat.id,messageId:ctx.message.message_id}:undefined);
   let complete!:()=>void;
   const settled=new Promise<void>(resolve=>{complete=resolve;});
   settling.set(ctx.update.update_id,settled);
@@ -73,20 +100,48 @@ async function main():Promise<void>{
     query&&"inline_message_id" in query?query.inline_message_id:undefined;
    const key=query&&screen&&"data" in query?JSON.stringify([screen,query.data]):undefined;
    if(actor&&(query||(ctx.chat?.type==="private"&&ctx.updateType==="message"))){
-    await queue.execute(actor,key,async()=>{await next();},async()=>{
+    await queue.execute(actor,key,async()=>{
+     // Metadata-only observation; never block an existing operation on an
+     // identity observation failure, or use a username as an owner key.
+     if(ctx.from&&!ctx.from.is_bot)await observeIdentity(actor,ctx.from.username??null);
+     await next();
+    },async()=>{
      console.log("GAYBBS_DUPLICATE_CALLBACK_COALESCED");
      await ctx.answerCbQuery("処理中です。そのままお待ちください。").catch(()=>undefined);
     });
+   }else if(actor&&ctx.from&&!ctx.from.is_bot&&ctx.chat?.type==="supergroup"&&
+    Object.values(BOARD_GROUP_CHAT_IDS).includes(ctx.chat.id)&&ctx.updateType==="message"){
+    await Promise.all([observeIdentity(actor,ctx.from.username??null),next()]);
    }else await next();
    console.log("GAYBBS_UPDATE_COMPLETED type="+ctx.updateType+" elapsed_ms="+(Date.now()-started));
   }
   catch(error){console.error("GAYBBS_UPDATE_FAILED type="+ctx.updateType+" elapsed_ms="+(Date.now()-started));throw error;}
   finally{clearTimeout(slow);settling.delete(ctx.update.update_id);complete();}
  });
+ registerSpoilerModeration(bot,{
+  iphone:Buffer.from(iphoneGuide,"base64"),
+  ipad:Buffer.from(ipadGuide,"base64"),
+  android:Buffer.from(androidGuide,"base64"),
+  web_a:Buffer.from(web_aGuide,"base64"),
+  web_k:Buffer.from(web_kGuide,"base64"),
+  desktop:Buffer.from(desktopGuide,"base64"),
+ });
  registerBugReportHandlers(bot);
  registerStartlessNavigationHandlers(bot);
  bot.start(async ctx=>{
   if(ctx.chat.type!=="private")return;
+  if(ctx.startPayload?.startsWith("cs_")){
+   const code=ctx.startPayload;
+   const post=await readLinkShare(ctx.from.id,code);
+   if(!post){await ctx.reply("紹介用のキャンペーンを確認できません。");return;}
+   const query="@GayBBS_bot "+code;
+   await ctx.reply("📢 キャンペーンを紹介しよう！\n\n投稿コード：\n"+query+"\n\n投稿方法\n1. 下のボタンで紹介先を選ぶか、投稿コードをコピーして紹介先の入力欄に貼り付けます。\n2. 表示されたキャンペーンを選んで送信します。\n応募・紹介ボタン付きで投稿できます。",{reply_markup:{inline_keyboard:[[{text:"📢 紹介先を選んで投稿する",switch_inline_query:code}],[{text:"投稿コードをコピー",copy_text:{text:query}} as unknown as ReturnType<typeof Markup.button.url>]]}});
+   return;
+  }
+  if(ctx.startPayload?.startsWith("tc_")){
+   await handleTumblrEntryStart(ctx,ctx.startPayload);
+   return;
+  }
   if(ctx.startPayload?.startsWith("p_")){
    try {
     const origin=await activateTopicDmEntry(ctx.from.id,ctx.startPayload,ctx.telegram);
@@ -121,7 +176,7 @@ async function main():Promise<void>{
    return;
   }
   if(ctx.startPayload==="search"){
-   await startSearchEditor(ctx.telegram,ctx.from.id);
+   await startSearchEditor(ctx.telegram,ctx.from.id,undefined,true);
    return;
   }
   if(ctx.startPayload==="help"){
@@ -162,7 +217,7 @@ async function main():Promise<void>{
     }else if(origin.feature==="link"){
      await startLinkEditor(ctx.telegram,ctx.from.id);
     }else if(origin.feature==="search"){
-     await startSearchEditor(ctx.telegram,ctx.from.id);
+     await startSearchEditor(ctx.telegram,ctx.from.id,undefined,true);
     }else if(origin.feature==="help"){
      await startOperationHelp(ctx.telegram,ctx.from.id);
     }else{
@@ -330,6 +385,7 @@ async function main():Promise<void>{
  });
  let stopWorkers:(()=>Promise<void>)|undefined;
  let stopReports:(()=>Promise<void>)|undefined;
+ let stopSpoiler:(()=>Promise<void>)|undefined;
  let tumblrBridge:ReturnType<typeof startTumblrBridge>=null;
  let stopping=false;
  let monitor:ReturnType<typeof setInterval>|undefined;
@@ -337,7 +393,7 @@ async function main():Promise<void>{
  const stop=(signal:string)=>{
   if(stopping)return;
   stopping=true;
-  void stopReports?.();void stopWorkers?.();
+  void stopReports?.();void stopWorkers?.();void stopSpoiler?.();
   bot.stop(signal);
  };
  process.once("SIGINT",()=>{try{stop("SIGINT");}catch{process.exitCode=1;}});
@@ -350,6 +406,7 @@ async function main():Promise<void>{
    console.log("GAYBBS_BOT_READY bot_id="+me.id);
    stopWorkers=startGayBbsWorkers(bot.telegram);
    stopReports=startBugReportDeliveryWorker(bot.telegram);
+   stopSpoiler=startSpoilerNoticeCleanup(bot.telegram);
    monitor=setInterval(()=>{
     const health=pollingHealth();
     if(Date.now()-health.lastSuccess<180000||Date.now()<health.retryUntil)return;
@@ -365,9 +422,10 @@ async function main():Promise<void>{
   });
  }finally{
   if(monitor)clearInterval(monitor);
-  await Promise.allSettled([stopReports?.(),stopWorkers?.(),maintenance]);
+  await Promise.allSettled([stopReports?.(),stopWorkers?.(),stopSpoiler?.(),maintenance]);
   if(tumblrBridge)await new Promise<void>(resolve=>tumblrBridge!.close(()=>resolve()));
   await closePool();
+  await mutation?.close();
  }
  if(recovery)process.exitCode=1;
 }

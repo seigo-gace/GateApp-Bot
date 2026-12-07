@@ -4,7 +4,8 @@
  */
 import {randomBytes} from "node:crypto";
 import {pool} from "../db/index.js";
-import type {SavedProfile} from "./profileRepository.js";
+import {observeProfileUsername,type SavedProfile} from "./profileRepository.js";
+import type {Telegram} from "telegraf";
 import {restorePublishedSnapshot,type PublicProfileSnapshot} from "./profilePublicSnapshot.js";
 
 export const VIEW_TOKEN_PATTERN=/^[A-Za-z0-9_-]{32}$/;
@@ -61,7 +62,9 @@ export function parseProfileViewerPayload(payload:string):
 /** Fail closed unless the exact card revision is really published.
  * This is independent of the existence of a draft or a 'sent' delivery row.
  */
-export async function resolvePublishedProfileView(token:string):Promise<SavedProfile|null>{
+export type ResolvedProfile=SavedProfile&{ownerId:number};
+/** Resolve the actual owner, never the viewer or a historical username. */
+export async function resolvePublishedProfileView(token:string):Promise<ResolvedProfile|null>{
  if(!VIEW_TOKEN_PATTERN.test(token))return null;
  const rows=await pool.query(
   `SELECT l.owner_user_id,l.profile_revision,pub.public_snapshot
@@ -81,7 +84,7 @@ export async function resolvePublishedProfileView(token:string):Promise<SavedPro
  const restored=await restorePublishedSnapshot(ownerId,
    rows.rows[0].public_snapshot as PublicProfileSnapshot,Number(rows.rows[0].profile_revision));
  const u=await pool.query("SELECT username FROM profiles WHERE owner_user_id=$1",[ownerId]);
- return {...restored,username:typeof u.rows[0]?.username==="string"?u.rows[0].username:null};
+ return {...restored,ownerId,username:typeof u.rows[0]?.username==="string"?u.rows[0].username:null};
 }
 
 /** ROOM only links to an already published, permission-checked profile card.
@@ -112,7 +115,7 @@ export async function existingPublishedProfileUrl(ownerId:number):Promise<string
 }
 
 /** Bind group callbacks to their actual published source message. */
-export async function resolvePublishedProfilePanel(token:string,chatId:number,messageId:number):Promise<SavedProfile|null>{
+export async function resolvePublishedProfilePanel(token:string,chatId:number,messageId:number):Promise<ResolvedProfile|null>{
  if(!VIEW_TOKEN_PATTERN.test(token)||!Number.isSafeInteger(chatId)||!Number.isSafeInteger(messageId)||messageId<=0)return null;
  const r=await pool.query(`SELECT l.owner_user_id FROM profile_view_links l
  JOIN posting_topics t ON t.topic_id=l.topic_id AND t.purpose='profile'
@@ -125,7 +128,20 @@ export async function resolvePublishedProfilePanel(token:string,chatId:number,me
  if(r.rows.length!==1)return null;
  const profile=await resolvePublishedProfileView(token);
  if(!profile)return null;
- const owner=await pool.query("SELECT username FROM profiles WHERE owner_user_id=$1",[Number(r.rows[0].owner_user_id)]);
- const name=owner.rows[0]?.username;
- return {...profile,username:typeof name==="string"?name:null};
+ if(profile.ownerId!==Number(r.rows[0].owner_user_id))return null;
+ return profile;
+}
+
+/** Fresh identity lookup for new ephemeral contact buttons. An unavailable or
+ * mismatched Telegram response must not reuse a possibly reassigned handle. */
+export async function verifiedProfileContact(telegram:Pick<Telegram,"getChat">,ownerId:number):Promise<string|null>{
+ assertId(ownerId);
+ try{
+  const chat=await telegram.getChat(ownerId);
+  if(Number(chat.id)!==ownerId||chat.type!=="private")return null;
+  const username="username" in chat?chat.username:null;
+  const current=typeof username==="string"&&/^[A-Za-z0-9_]{5,32}$/.test(username)?username:null;
+  await observeProfileUsername(ownerId,current);
+  return current;
+ }catch{return null;}
 }
