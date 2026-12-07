@@ -21,6 +21,7 @@ export type EntryBridgeInput={
  operation_key?:string;
  message_id?:string;
  text?:string;
+ notice?:string;
 };
 export type EntryBridgeOutput={
  contract?:string;
@@ -95,7 +96,7 @@ export async function handleTumblrEntryStart(ctx:Context,payload:string):Promise
    await ctx.reply("抽選結果のTelegram通知先を確認しました。元のTumblr応募ページへ戻り、連携を確認してください。グループ参加や追加応募は行っていません。");
    return;
   }
-  if(!username||(await blacklistRepo.getBlacklisted(user))?.status==="blocked"){
+  if((await blacklistRepo.getBlacklisted(user))?.status==="blocked"){
    await startGayBbsAdmission(ctx,"gate_"+group.gate_code);return;
   }
   // Real Telegram private update, never a browser-submitted user ID.
@@ -104,7 +105,7 @@ export async function handleTumblrEntryStart(ctx:Context,payload:string):Promise
   // cannot skip a later-committing lower sequence.
   const beforeTarget=await onlineMembership(ctx.telegram,topic.chatId,user);
   const before=beforeTarget==="member"?"member":communityInitialMembership([beforeTarget,...await Promise.all(ADMISSION_BOARD_CHAT_IDS.filter(id=>id!==topic.chatId).map(id=>onlineMembership(ctx.telegram,id,user)))]);
-  await recordTumblrEntryVisit(link,user,before,username,ctx.update.update_id);
+  await recordTumblrEntryVisit(link,user,before,username??"",ctx.update.update_id);
   if(await eligible(ctx.telegram,topic.chatId,group.target_id,user)){
    try{await ctx.deleteMessage()}catch{}
    await ctx.reply("受付を記録しました。参加条件の確認結果が反映されます。");
@@ -124,7 +125,7 @@ export function newJoinState(initial:unknown,prior:unknown,joined:unknown,curren
  return "verified";
 }
 export async function handleTumblrEntryBridge(
- telegram:Telegram,input:{action:string;destination:string;link_id?:string;after?:string;include_revisits?:boolean;user_id?:string;operation_key?:string;message_id?:string;text?:string},
+ telegram:Telegram,input:{action:string;destination:string;link_id?:string;after?:string;include_revisits?:boolean;user_id?:string;operation_key?:string;message_id?:string;text?:string;notice?:string},
  topicId:number,chatId:number,targetId:number,ownerId:number,
 ):Promise<(EntryBridgeOutput&{verified?:boolean;message_id?:string})|null>{
  if(input.action==="campaign_capabilities")return {verified:true,contract:"tumblr-gate-v1",account_link:true,campaign_status:true,notification_contact:true};
@@ -169,7 +170,7 @@ export async function handleTumblrEntryBridge(
   const base="SELECT event_seq,tg_user_id,tg_username,created_at,false AS revisit FROM tumblr_entry_visits WHERE link_id=$1 AND event_seq>$2";
   const extra=" UNION ALL SELECT event_seq,tg_user_id,tg_username,created_at,true AS revisit FROM tumblr_entry_revisits WHERE link_id=$1 AND event_seq>$2";
   const result=await pool.query("SELECT event_seq::text,tg_user_id::text,tg_username,FLOOR(EXTRACT(EPOCH FROM created_at))::bigint::text AS opened,revisit FROM ("+base+(input.include_revisits===true?extra:"")+") v ORDER BY v.event_seq LIMIT 11",[link,after]);
-  return {verified:true,events:result.rows.slice(0,10).map(row=>({seq:row.event_seq,user_id:row.tg_user_id,opened_at:Number(row.opened),username:row.tg_username??null,...(row.revisit?{revisit:true as const}:{})})),has_next:result.rows.length>10};
+  return {verified:true,events:result.rows.slice(0,10).map(row=>({seq:row.event_seq,user_id:row.tg_user_id,opened_at:Number(row.opened),username:row.tg_username||null,...(row.revisit?{revisit:true as const}:{})})),has_next:result.rows.length>10};
  }
  if(input.action!=="winner_dm"&&input.action!=="winner_readback"&&input.action!=="campaign_link_dm"&&input.action!=="campaign_status_dm"&&input.action!=="notification_dm")return null;
  const user=input.user_id,op=input.operation_key;
@@ -185,10 +186,11 @@ export async function handleTumblrEntryBridge(
  if(typeof input.text!=="string"||!input.text.trim()||input.text.length>2000)throw Error("BRIDGE_TEXT_INVALID");
  const linking=input.action==="campaign_link_dm";
  if(linking&&!/^https:\/\/tumblr\.hentaigay\.org\/participate\?reverse=[A-Za-z0-9_-]{43}$/.test(input.text))throw Error("BRIDGE_LINK_INVALID");
+ if(input.notice!==undefined&&(!linking||typeof input.notice!=="string"||!input.notice.trim()||input.notice.length>2000))throw Error("BRIDGE_TEXT_INVALID");
  const status=input.action==="campaign_status_dm";
  const statusUrl=status&&input.link_id!==undefined?campaignStatusUrl(input.link_id):undefined;
  const notification=input.action==="notification_dm";
- const digest=createHash("sha256").update((notification?"notification:"+String(input.link_id)+":":linking?"account-link:":status?"campaign-status:"+String(statusUrl??"")+":":"")+input.text,"utf8").digest("hex");
+ const digest=createHash("sha256").update((notification?"notification:"+String(input.link_id)+":":linking?"account-link:":status?"campaign-status:"+String(statusUrl??"")+":":"")+input.text+(input.notice===undefined?"":"\n"+input.notice),"utf8").digest("hex");
  const prior=(await pool.query(query,args)).rows[0];
  if(prior){
   if(prior.payload_digest!==digest)throw Error("BRIDGE_DM_CONFLICT");
@@ -205,7 +207,7 @@ export async function handleTumblrEntryBridge(
  if(reserved.rowCount!==1)return {verified:false};
  try{
   const sent=linking
-   ?await telegram.sendMessage(Number(user),"🎉 応募が完了しました！\n\nTelegramキャンペーンへの応募を受け付けました。\n\n──────────\n\n🎁 ダブルチャンス！\nTumblrでも応募すると、当選時にプレゼントをもう1個追加！\n\n応募条件\n・対象のTumblrブログをフォロー\n・対象キャンペーン投稿をリブログ\n\n両方の応募条件を達成して当選すると、合計2個プレゼント！\nTumblrをお持ちでない方も新規登録から応募できます。\nTelegramだけの応募でも有効です。",{reply_markup:{inline_keyboard:[[{text:"🎁 ダブルチャンスに応募する",url:input.text}]]}})
+   ?await telegram.sendMessage(Number(user),input.notice??"🎉 Telegramの応募を受け付けました！\n\n🎁 ダブルチャンス\nTumblrでも応募する場合は、下のボタンから進んでください。アカウントをお持ちでない方も登録からご案内します。Telegram単独の応募も有効です。",{reply_markup:{inline_keyboard:[[{text:"🎁 ダブルチャンスに応募する",url:input.text}]]}})
    :await telegram.sendMessage(Number(user),input.text,statusUrl?{reply_markup:{inline_keyboard:[[{text:"Tumblr応募・結果確認",url:statusUrl}]]}}:undefined);
   if(sent.chat.id!==Number(user)||sent.chat.type!=="private"||!Number.isSafeInteger(sent.message_id)||sent.message_id<=0)throw Error("BRIDGE_DM_UNVERIFIED");
   const updated=await pool.query("UPDATE tumblr_dm_deliveries SET state='sent',message_id=$5,updated_at=NOW() WHERE operation_key=$1 AND posting_topic_id=$2 AND owner_user_id=$3 AND recipient_user_id=$4 AND state='sending'",[...args,sent.message_id]);
