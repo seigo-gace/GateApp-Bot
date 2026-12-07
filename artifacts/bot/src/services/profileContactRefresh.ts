@@ -6,12 +6,8 @@ import {getVerifiedTopic} from "./postingDelivery.js";
 import {assertFeatureReleased} from "./publishService.js";
 import {observeProfileUsername} from "./profileRepository.js";
 import {profilePanelRows,VIEW_TOKEN_PATTERN} from "./profilePublicView.js";
-import {backfillKeyboard} from "./profileKeyboardBackfill.js";
+import {editConfirmedKeyboard} from "./telegramDispatcher.js";
 const positive=(n:number)=>Number.isSafeInteger(n)&&n>0;
-function canonical(rows:unknown):string|null{
- if(!Array.isArray(rows)||rows.some(row=>!Array.isArray(row)))return null;
- return JSON.stringify(rows.map(row=>row.map((b:any)=>[b?.text,b?.url??null,b?.callback_data??null,b?.copy_text?.text??null,b?.style??null])));
-}
 export async function refreshNextProfileContact(telegram:Pick<Telegram,"getChat"|"editMessageReplyMarkup">):
  Promise<"current"|"pending"|"uncertain"|null>{
  const r=await pool.query(`
@@ -58,16 +54,7 @@ export async function refreshNextProfileContact(telegram:Pick<Telegram,"getChat"
  if(claim.rows.length!==1)return "pending";
  const buttons=profilePanelRows(token,username);
  try{
-  try{
-   const ack=await telegram.editMessageReplyMarkup(chat,message,undefined,backfillKeyboard(token,username));
-   if(!ack||typeof ack!=="object"||!("message_id" in ack)||Number(ack.message_id)!==message||
-     !("chat" in ack)||Number(ack.chat.id)!==chat||!("reply_markup" in ack)||
-     canonical(ack.reply_markup?.inline_keyboard)!==canonical(buttons))throw Error("PROFILE_CONTACT_RECEIPT_MISMATCH");
-  }catch(e){
-   const err=e as {response?:{error_code?:number;description?:string}};
-   if(err?.response?.error_code!==400||!/message is not modified/i.test(err.response.description??""))throw e;
-   // Telegram's definite no-op means the exact requested keyboard is present.
-  }
+  await editConfirmedKeyboard(telegram,{chatId:chat,threadId:thread},message,buttons);
   const c=await pool.connect();
   try{
    await c.query("BEGIN");
