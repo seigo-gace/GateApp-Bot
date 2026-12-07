@@ -51,8 +51,8 @@ export function tumblrEntryUrl(link:string,username:string):string{
 }
 export async function eligible(telegram:Telegram,chatId:number,targetId:number,user:number):Promise<boolean>{
  if((await blacklistRepo.getBlacklisted(user))?.status==="blocked")return false;
- return await onlineMembership(telegram,chatId,user)==="member" &&
-        await commonGayBbsApproval(telegram,user,targetId)===true;
+ const membership=await Promise.all([chatId,...ADMISSION_BOARD_CHAT_IDS.filter(id=>id!==chatId)].map(id=>onlineMembership(telegram,id,user)));
+ return membership.includes("member") && await commonGayBbsApproval(telegram,user,targetId)===true;
 }
 export function communityInitialMembership(states:readonly ("member"|"not_member"|"unknown")[]):"member"|"not_member"|"unknown"{
  if(states.includes("member"))return "member";
@@ -205,7 +205,7 @@ export async function handleTumblrEntryBridge(
  if(reserved.rowCount!==1)return {verified:false};
  try{
   const sent=linking
-   ?await telegram.sendMessage(Number(user),"🎉 Telegramの応募を受け付けました！\n\n🎁 ダブルチャンス\nTumblrでも応募する場合は、本人専用のボタンを開いてください。アカウントをお持ちでない方も登録からご案内します。Telegram単独の応募も有効です。",{reply_markup:{inline_keyboard:[[{text:"Tumblrでも応募する",url:input.text}]]}})
+   ?await telegram.sendMessage(Number(user),"🎉 応募が完了しました！\n\nTelegramキャンペーンへの応募を受け付けました。\n\n──────────\n\n🎁 ダブルチャンス！\nTumblrでも応募すると、当選時にプレゼントをもう1個追加！\n\n応募条件\n・対象のTumblrブログをフォロー\n・対象キャンペーン投稿をリブログ\n\n両方の応募条件を達成して当選すると、合計2個プレゼント！\nTumblrをお持ちでない方も新規登録から応募できます。\nTelegramだけの応募でも有効です。",{reply_markup:{inline_keyboard:[[{text:"🎁 ダブルチャンスに応募する",url:input.text}]]}})
    :await telegram.sendMessage(Number(user),input.text,statusUrl?{reply_markup:{inline_keyboard:[[{text:"Tumblr応募・結果確認",url:statusUrl}]]}}:undefined);
   if(sent.chat.id!==Number(user)||sent.chat.type!=="private"||!Number.isSafeInteger(sent.message_id)||sent.message_id<=0)throw Error("BRIDGE_DM_UNVERIFIED");
   const updated=await pool.query("UPDATE tumblr_dm_deliveries SET state='sent',message_id=$5,updated_at=NOW() WHERE operation_key=$1 AND posting_topic_id=$2 AND owner_user_id=$3 AND recipient_user_id=$4 AND state='sending'",[...args,sent.message_id]);
