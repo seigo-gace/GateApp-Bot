@@ -60,6 +60,17 @@ class NativeCopyReceiptTests(unittest.TestCase):
                 rows=[SimpleNamespace(buttons=list(buttons))]))
         valid = SimpleNamespace(text="📋 登録コードをコピー", copy_text="@GayBBS_bot "+code)
         self.assertEqual(registered_copy_code(receipt(valid)), code)
+        class InlineButtonTypeCopy:
+            def __init__(self, copy_text):
+                self.copy_text = copy_text
+        nested = SimpleNamespace(text=valid.text, type=InlineButtonTypeCopy(valid.copy_text))
+        self.assertEqual(registered_copy_code(receipt(nested)), code)
+        self.assertIsNone(registered_copy_code(receipt(valid, nested)))
+        self.assertIsNone(registered_copy_code(receipt(SimpleNamespace(
+            text=valid.text, type=SimpleNamespace(copy_text=valid.copy_text)))))
+        self.assertIsNone(registered_copy_code(receipt(SimpleNamespace(
+            text=valid.text, type=InlineButtonTypeCopy("@Other_bot "+code)))))
+
         self.assertIsNone(registered_copy_code(receipt(SimpleNamespace(text=valid.text))))
         self.assertIsNone(registered_copy_code(receipt(valid, valid)))
         self.assertIsNone(registered_copy_code(receipt(SimpleNamespace(
