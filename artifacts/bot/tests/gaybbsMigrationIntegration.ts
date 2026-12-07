@@ -654,10 +654,21 @@ try{
  // Malformed first row must be quarantined rather than rolling back forever.
  await pool.query("UPDATE posting_deliveries SET inline_buttons='{}'::jsonb WHERE operation_key='db-room-filled-message'");
  process.env.GAYBBS_ROOM_STATUS_EDIT_ENABLED="enabled";
- const badRoomEdit=await updateNextRoomStatusMessage(historicalBot);
- assert.equal(badRoomEdit?.state,"needs_reconcile");
- assert.equal((await pool.query("SELECT state FROM room_status_message_edits WHERE room_event_id=$1",[fullStarted.eventId])).rows[0].state,"needs_reconcile");
- assert.equal(edits.length,1,"invalid keyboard must never mutate Telegram");
+ // Isolate this regression from previously queued synthetic fixtures. The
+ // oldest event in the shared integration database is not necessarily this one.
+ const intended=await pool.query("SELECT edit_id FROM room_status_message_edits WHERE room_event_id=$1",[fullStarted.eventId]);
+ assert.equal(intended.rows.length,1);
+ const intendedId=Number(intended.rows[0].edit_id);
+ const otherPending=await pool.query("UPDATE room_status_message_edits SET state='skipped' WHERE state='pending' AND edit_id<>$1 RETURNING edit_id",[intendedId]);
+ try{
+  const badRoomEdit=await updateNextRoomStatusMessage(historicalBot);
+  assert.deepEqual(badRoomEdit,{editId:intendedId,state:"needs_reconcile"});
+  assert.equal((await pool.query("SELECT state FROM room_status_message_edits WHERE edit_id=$1",[intendedId])).rows[0].state,"needs_reconcile");
+  assert.equal(await updateNextRoomStatusMessage(historicalBot),null,"the malformed item cannot be selected repeatedly");
+  assert.equal(edits.length,1,"invalid keyboard must never mutate Telegram");
+ }finally{
+  await pool.query("UPDATE room_status_message_edits SET state='pending' WHERE edit_id=ANY($1::bigint[]) AND state='skipped'",[otherPending.rows.map(x=>x.edit_id)]);
+ }
  delete process.env.GAYBBS_ROOM_STATUS_EDIT_ENABLED;
  console.log("ROOM_MALFORMED_QUEUE_ITEM_ISOLATED=PASS");
  // Six-function shared DM: one text input has exactly one most-recent owner.
