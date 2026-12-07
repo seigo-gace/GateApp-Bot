@@ -76,7 +76,7 @@ test("submitted owner notice includes the Room applicant-list action as well as 
 
 test("ROOM source-event kind supplies the existing join action, and details change is deliverable",()=>{
  for(const payload of [{source:"room",kind:"started",roomId:123},{action:"started",roomId:123}]){
-  assert.deepEqual(roomStartedNotificationKeyboard(payload)?.reply_markup.inline_keyboard,[[{text:"🔗 ROOMへ参加",callback_data:"room:join:123"}]]);
+  assert.deepEqual(roomStartedNotificationKeyboard(payload)?.reply_markup.inline_keyboard,[[{text:"🔗 ROOMへ参加",callback_data:"room:join:123",hide:false}]]);
  }
  for(const kind of ["finished","cancelled","details_changed","scheduled"]){
   assert.equal(roomStartedNotificationKeyboard({source:"room",kind,roomId:123}),undefined);

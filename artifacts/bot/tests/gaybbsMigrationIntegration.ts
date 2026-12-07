@@ -208,7 +208,8 @@ try{
  assert.equal((await deliverNextAnnouncementNotification(roomNoticeBot))?.state,"sent");
  assert.equal(roomNotices.length,1);
  assert.match(roomNotices[0]!.text,/ROOMが開始/);
- assert.deepEqual(roomNotices[0]!.extra,{reply_markup:{inline_keyboard:[[{text:"🔗 ROOMへ参加",callback_data:"room:join:"+roomId}]]}});
+ const keyboard=roomNotices[0]!.extra as {reply_markup:{inline_keyboard:{text:string;callback_data:string;hide?:boolean}[][]}};
+ assert.deepEqual(keyboard.reply_markup.inline_keyboard,[[{text:"🔗 ROOMへ参加",callback_data:"room:join:"+roomId,hide:false}]]);
  assert.equal(await deliverNextAnnouncementNotification(roomNoticeBot),null);
  console.log("GAYBBS_ROOM_START_NOTIFICATION_ACTUAL_OUTBOX=PASS");
  await pool.query(
