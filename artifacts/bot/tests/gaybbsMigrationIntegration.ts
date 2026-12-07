@@ -884,6 +884,29 @@ try{
  assert.equal((await recruitmentState()).text,nextRecruitment.body);
  assert.equal(editCalls,2);
  console.log("RECRUITMENT_EDIT_PRE_EFFECT_AND_UNCERTAIN_STATE=PASS");
+ // Synthetic fixture only: simulate the receipt being altered while a delete
+ // is in flight. A confirmed source cancellation must not survive a missing ACK.
+ await pool.query("UPDATE announcement_posts SET status='published' WHERE announcement_id=$1",[sourceId]);
+ let deleteCalls=0;
+ const changedReceiptBot={deleteMessage:async(chatId:number,messageId:number)=>{
+  assert.equal(chatId,-1002373696859);assert.equal(messageId,987654);deleteCalls++;
+  await pool.query("UPDATE posting_deliveries SET status='needs_reconcile' WHERE source_type='announcement' AND source_id=$1",[legacyId]);
+  return true;
+ }} as unknown as Telegram;
+ await assert.rejects(deletePublishedRecruitment(changedReceiptBot,recruitmentOwner,sourceId),/RECRUITMENT_DELETE_RECEIPT_STALE/);
+ assert.equal((await recruitmentState()).status,"sync_error");
+ assert.equal(deleteCalls,1);
+ // Fresh isolated fixture reset, never a production recovery action.
+ await pool.query("UPDATE posting_deliveries SET status='sent' WHERE source_type='announcement' AND source_id=$1",[legacyId]);
+ await pool.query("UPDATE announcement_posts SET status='published' WHERE announcement_id=$1",[sourceId]);
+ const confirmedDeleteBot={deleteMessage:async(chatId:number,messageId:number)=>{
+  assert.equal(chatId,-1002373696859);assert.equal(messageId,987654);deleteCalls++;return true;
+ }} as unknown as Telegram;
+ await deletePublishedRecruitment(confirmedDeleteBot,recruitmentOwner,sourceId);
+ assert.equal((await recruitmentState()).status,"cancelled");
+ assert.equal((await pool.query("SELECT status FROM posting_deliveries WHERE source_type='announcement' AND source_id=$1",[legacyId])).rows[0].status,"deleted");
+ assert.equal(deleteCalls,2);
+ console.log("RECRUITMENT_DELETE_EXACT_ACK=PASS");
  // Actual L0 search callback + isolated database + shared search wizard.
  const guideActions:Array<{pattern:RegExp;handler:Function}>=[];
  registerStartlessNavigationHandlers({action(pattern:RegExp,handler:Function){guideActions.push({pattern,handler});}} as any);

@@ -155,7 +155,7 @@ export async function deletePublishedRecruitment(
    const updated=await cx.query(
     "UPDATE announcement_posts SET status='cancelled',accept_applications=FALSE,"+
     " updated_at=NOW() WHERE announcement_id=$1 AND owner_user_id=$2"+
-    " AND status='publishing' RETURNING announcement_id",[sourceId,owner]);
+    " AND status='publishing' AND revision=$3 RETURNING announcement_id",[sourceId,owner,post.sourceRevision]);
    if(updated.rows.length!==1)throw Error("RECRUITMENT_DELETE_SYNC_CONFLICT");
    const receipt=await cx.query(
     "UPDATE posting_deliveries SET status='deleted',updated_at=NOW()"+
@@ -168,8 +168,8 @@ export async function deletePublishedRecruitment(
  }catch(e){
   await pool.query(
    "UPDATE announcement_posts SET status='sync_error',updated_at=NOW()"+
-   " WHERE announcement_id=$1 AND owner_user_id=$2 AND status='publishing'",
-   [sourceId,owner]).catch(()=>{});
+   " WHERE announcement_id=$1 AND owner_user_id=$2 AND revision=$3 AND status='publishing'",
+   [sourceId,owner,post.sourceRevision]).catch(()=>{});
   throw e;
  }
 }
