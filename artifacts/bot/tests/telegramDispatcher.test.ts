@@ -82,7 +82,7 @@ test("campaign in-place edit verifies original message, exact plain text and key
 });
 
 test("approved New Year heading and bonus emphasis retain exact text and UTF-16 positions",async()=>{
- const text="🎍 2027年 お年玉プレゼントキャンペーン 🎍\n\n🎊 さらにダブルチャンス！\n\n合計2個プレゼントします！";
+ const text="🎍 2027年 お年玉プレゼントキャンペーン 🎍\n\n🎁 Telegram応募枠：抽選で3名様\n\n🎁 Tumblr応募枠：抽選で3名様\n\n🎊 さらにダブルチャンス！\n\n合計2個プレゼントします！";
  const entities=approvedCampaignEntities(text)!;
  assert.deepEqual(entities.map(e=>text.slice(e.offset,e.offset+e.length)),["🎍 2027年 お年玉プレゼントキャンペーン 🎍","🎊 さらにダブルチャンス！","合計2個プレゼントします！"]);
  assert.equal(approvedCampaignEntities("別の投稿"),undefined);
@@ -94,4 +94,17 @@ test("approved New Year heading and bonus emphasis retain exact text and UTF-16 
  await dispatcher.revise({chatId:-100123,threadId:1},77,{text,entities},true);
  valid=false;
  await assert.rejects(()=>dispatcher.revise({chatId:-100123,threadId:1},77,{text,entities},true),/MPB_EDIT_ENTITIES_RECEIPT_MISMATCH/);
+});
+
+test("next campaign initial publication uses identical plain text and reusable bold entities",async()=>{
+ const text="🎁 春の企画 🎁\n\n🎁 Telegram応募枠：抽選で2名様\n\n🎁 Tumblr応募枠：抽選で4名様\n\n🎊 さらにダブルチャンス！\n\n合計5個プレゼントします！";
+ const entities=approvedCampaignEntities(text)!;
+ assert.deepEqual(entities.map(e=>text.slice(e.offset,e.offset+e.length)),["🎁 春の企画 🎁","🎊 さらにダブルチャンス！","合計5個プレゼントします！"]);
+ let count=0;
+ const d=createTelegramDispatcher({async sendMessage(_chat:number,body:string,opts:any){
+  count++;assert.equal(body,text);assert.equal(opts.parse_mode,undefined);assert.deepEqual(opts.entities,entities);
+  return {message_id:91,text:body,entities:opts.entities};
+ }} as any);
+ assert.equal(await d.publish({chatId:-100123,threadId:1},{text,entities}),91);
+ assert.equal(count,1);
 });

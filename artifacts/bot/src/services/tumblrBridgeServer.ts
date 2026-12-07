@@ -153,6 +153,7 @@ export async function handleTumblrBridge(
    const result=await publishPost(telegram,{
      sourceType:"announcement",destinationPurpose:"announcement",
      sourceId:op,ownerId,revision:1,topicId,text:escapeProfileHtml(input.text),
+     ...(/^campaign_[0-9a-f]{64}$/.test(op)&&approvedCampaignEntities(input.text)?{plainCampaignText:input.text}:{}),
      buttons,approved:true,
    });
    return {verified:true,message_id:String(result.messageId)};

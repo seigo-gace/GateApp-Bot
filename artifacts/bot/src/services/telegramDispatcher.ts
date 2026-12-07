@@ -9,11 +9,16 @@ import {publicNavigationButton} from "./startlessNavigation.js";
 export type TransportTarget={chatId:number;threadId:number};
 export type TransportButton={text:string;url?:string;callback_data?:string;copy_text?:{text:string};style?:"primary"|"success"|"danger"};
 export type CampaignBoldEntity={type:"bold";offset:number;length:number};
-/** Exact approved New Year heading, bonus heading and quantity emphasis.
+/** Reusable owner-approved two-channel notice emphasis.
  * Telegram entity offsets count UTF-16 code units, as do JS string indices. */
 export function approvedCampaignEntities(text:string):CampaignBoldEntity[]|undefined{
- const lines=["🎍 2027年 お年玉プレゼントキャンペーン 🎍","🎊 さらにダブルチャンス！","合計2個プレゼントします！"];
- if(!text.startsWith(lines[0]+"\n\n"))return undefined;
+ const paragraphs=text.split("\n\n");
+ const title=paragraphs[0];
+ const totals=paragraphs.filter(p=>/^合計[1-9][0-9]*個プレゼントします！$/.test(p));
+ if(!title?.trim()||title.includes("\n")||totals.length!==1||
+    !paragraphs.some(p=>/^🎁 Telegram応募枠：抽選で[1-9][0-9]*名様$/.test(p))||
+    !paragraphs.some(p=>/^🎁 Tumblr応募枠：抽選で[1-9][0-9]*名様$/.test(p)))return undefined;
+ const lines=[title,"🎊 さらにダブルチャンス！",totals[0]!];
  const found=lines.map(line=>({type:"bold" as const,offset:text.indexOf(line),length:line.length}));
  if(found.some((e,i)=>e.offset<0||text.indexOf(lines[i]!,e.offset+e.length)>=0||
     (e.offset!==0&&text[e.offset-1]!=="\n")||
@@ -98,6 +103,7 @@ export function createTelegramDispatcher(telegram:Telegram){
    // message_thread_id for General. Keep every other topic explicit.
    const threadOptions=t.threadId===1?{}:{message_thread_id:t.threadId};
    const media=message.media??[];
+   if(message.entities&&(message.parseMode||media.length))throw Error("CAMPAIGN_ENTITIES_TRANSPORT_INVALID");
    if(media.length>5)throw Error("ANNOUNCEMENT_MEDIA_LIMIT");
    if(publicationAnchorKind(message.text,media)==="caption"){
     const one=media[0]!;
@@ -113,9 +119,14 @@ export function createTelegramDispatcher(telegram:Telegram){
    const sent=await telegram.sendMessage(t.chatId,message.text,{
     ...threadOptions,
     ...(message.parseMode?{parse_mode:message.parseMode}:{}),
+    ...(message.entities?{entities:message.entities}:{}),
     ...(markup(message.buttons)||{}),
    });
    await record([sent]);
+   if(message.entities){
+    if(sent.text!==message.text||JSON.stringify((sent.entities??[]).filter(e=>e.type==="bold").map(e=>[e.offset,e.length]))!==JSON.stringify(message.entities.map(e=>[e.offset,e.length])))
+     throw Error("MPB_PUBLISH_CAMPAIGN_ENTITIES_MISMATCH");
+   }
    // Native stickers are not valid album members and cannot carry captions.
    // Preserve their file type and sequence; only contiguous photos/videos form albums.
    for(let i=0;i<media.length;){
