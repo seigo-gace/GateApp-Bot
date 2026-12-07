@@ -118,6 +118,11 @@ export async function runMigrations(): Promise<void> {
       ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS public_snapshot JSONB;
       ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS pending_revision INTEGER;
       ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS removed_by_delete BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS contact_refresh_state TEXT NOT NULL DEFAULT 'current'
+        CHECK(contact_refresh_state IN ('current','pending','attempted','uncertain'));
+      ALTER TABLE profile_publications ADD COLUMN IF NOT EXISTS contact_refresh_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+      CREATE INDEX IF NOT EXISTS profile_contact_refresh_pending_idx
+        ON profile_publications(contact_refresh_at) WHERE contact_refresh_state='pending' AND status='published';
       CREATE INDEX IF NOT EXISTS profile_pub_status_idx
         ON profile_publications(status);
       CREATE TABLE IF NOT EXISTS profile_view_links (

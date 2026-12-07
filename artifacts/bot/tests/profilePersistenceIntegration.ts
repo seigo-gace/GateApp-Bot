@@ -10,6 +10,7 @@ import {hidePublishedProfile} from "../src/services/profilePublicationControl.js
 import {findPublicSearchHits} from "../src/services/searchRepository.js";
 import {initialSearchFilters} from "../src/services/searchDomain.js";
 import {revisePublishedProfile} from "../src/services/profilePublicationUpdate.js";
+import {refreshNextProfileContact} from "../src/services/profileContactRefresh.js";
 
 const id=900000000093;
 const prior=process.env.PROFILE_PR_STORAGE_DIR;
@@ -188,6 +189,48 @@ try{
   await pool.query(
    "INSERT INTO gaybbs_feature_release_gates (feature,source_commit,ci_evidence,gserver_runtime_evidence,telegram_e2e_evidence,approved_by,enabled) VALUES ($1,$2,$3,$4,$5,$6,TRUE) ON CONFLICT(feature) DO UPDATE SET enabled=TRUE,ci_evidence=EXCLUDED.ci_evidence,gserver_runtime_evidence=EXCLUDED.gserver_runtime_evidence,telegram_e2e_evidence=EXCLUDED.telegram_e2e_evidence",
    ["profile","0".repeat(40),"CI_TEST_ONLY","CI_TEST_ONLY","CI_TEST_ONLY",1]);
+  // Real PostgreSQL publication-state transitions, with a deterministic Telegram
+  // transport: only existing keyboard edits, no body rewrite or new posts.
+  const oldSnapshot=(await pool.query("SELECT public_snapshot,synced_revision,message_id FROM profile_publications WHERE owner_user_id=$1",[id])).rows[0];
+  let contactEdits=0,liveUsername:string|null="contact_new_handle";
+  const contactBot={
+   getChat:async(owner:number)=>{assert.equal(owner,id);return {id:owner,type:"private",...(liveUsername?{username:liveUsername}:{})};},
+   editMessageReplyMarkup:async(chat:number,msg:number,_inline:unknown,markup:any)=>{
+    assert.equal(chat,-1009876543210);assert.equal(msg,777);contactEdits++;
+    assert.deepEqual(markup.inline_keyboard.map((row:any)=>row.map((b:any)=>b.text)),[["🪪","🖼️","🎞️","💖","💘"],["連絡する"]]);
+    assert.equal(markup.inline_keyboard[1][0].url,liveUsername?"https://t.me/"+liveUsername:undefined);
+    return {chat:{id:chat},message_id:msg,reply_markup:markup};
+   },sendMessage:async()=>{throw Error("NO_SEND")},deleteMessage:async()=>{throw Error("NO_DELETE")}
+  } as any;
+  await observeProfileUsername(id,liveUsername);
+  assert.equal(await refreshNextProfileContact(contactBot),"current");
+  assert.equal(contactEdits,1);
+  assert.equal(await refreshNextProfileContact(contactBot),null);
+  liveUsername=null;
+  await observeProfileUsername(id,null);
+  assert.equal(await refreshNextProfileContact(contactBot),"current");
+  assert.equal(contactEdits,2);
+  assert.deepEqual((await pool.query("SELECT public_snapshot,synced_revision,message_id FROM profile_publications WHERE owner_user_id=$1",[id])).rows[0],oldSnapshot);
+  assert.equal((await resolvePublishedProfileView(token))?.nickname,"テスト");
+  liveUsername="test_user_123";
+  await observeProfileUsername(id,liveUsername);
+  assert.equal(await refreshNextProfileContact({...contactBot,getChat:async()=>{throw Error("timeout")}}),"pending");
+  assert.equal(contactEdits,2);
+  assert.equal(await refreshNextProfileContact(contactBot),"current");
+  assert.equal(contactEdits,3);
+  // Ambiguous Telegram write stays separate from normal content revision.
+  liveUsername="uncertain_handle";
+  await observeProfileUsername(id,liveUsername);
+  assert.equal(await refreshNextProfileContact({...contactBot,editMessageReplyMarkup:async()=>{throw Error("timeout")}}),"uncertain");
+  assert.equal(await refreshNextProfileContact(contactBot),null);
+  assert.equal((await pool.query("SELECT status,contact_refresh_state FROM profile_publications WHERE owner_user_id=$1",[id])).rows[0].status,"sync_error");
+  // Disposable fixture only: explicitly restore the verified starting state
+  // before the existing revision/delete tests. Production never auto-resets.
+  await pool.query("UPDATE profile_publications SET status='published',contact_refresh_state='current',last_error=NULL WHERE owner_user_id=$1",[id]);
+  await observeProfileUsername(id,"test_user_123");
+  liveUsername="test_user_123";
+  assert.equal(await refreshNextProfileContact(contactBot),"current");
+  console.log("PROFILE_EXISTING_CONTACT_REFRESH_EXACT_ID_AND_UNCERTAIN=PASS");
   let revisions=0;
   const fakeUpdateTelegram={
    async getChat(chat:number){return {id:chat,type:"supergroup"}},
