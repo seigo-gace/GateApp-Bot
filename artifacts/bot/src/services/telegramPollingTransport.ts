@@ -6,6 +6,7 @@
 import https from "node:https";
 import type {ClientRequest,IncomingMessage,RequestOptions} from "node:http";
 import {TelegramError,type Telegram} from "telegraf";
+import {gaybbsErrorDiagnostic} from "./runtimeReliability.js";
 
 type Request=(url:URL,options:RequestOptions,callback:(response:IncomingMessage)=>void)=>ClientRequest;
 type Signal=Pick<AbortSignal,"aborted"|"addEventListener"|"removeEventListener">;
@@ -27,7 +28,11 @@ export function pollApiRequest(token:string,method:PollMethod,payload:Record<str
    if(err)reject(err);else resolve(value);
   };
   const abort=()=>{finish(namedError("AbortError","Polling stopped"));req?.destroy();};
-  const transportError=()=>finish(namedError("FetchError","Telegram polling transport failed"));
+  const transportError=(cause?:unknown)=>{
+   const code=cause&&typeof cause==="object"&&"code" in cause?(cause as {code?:unknown}).code:undefined;
+   const failure=namedError("FetchError","Telegram polling transport failed");
+   finish(Object.assign(failure,{code}));
+  };
   try{
    req=request(new URL("https://api.telegram.org/bot"+token+"/"+method),{
     method:"POST",family:4,agent:false,headers:{"content-type":"application/json","content-length":Buffer.byteLength(body)}
@@ -55,7 +60,7 @@ export function pollApiRequest(token:string,method:PollMethod,payload:Record<str
     });
    });
    req.on("error",transportError);
-   timer=setTimeout(()=>{transportError();req?.destroy();},timeout);
+   timer=setTimeout(()=>{transportError({code:"ETIMEDOUT"});req?.destroy();},timeout);
    signal?.addEventListener("abort",abort,{once:true});
    if(signal?.aborted){abort();return;}
    req.end(body);
@@ -81,7 +86,7 @@ export function installPollingTransport(telegram:Telegram,token:string,request:R
    if(method==="getUpdates"&&!options?.signal?.aborted){
     consecutiveFailures++;
     if(error instanceof TelegramError&&error.code===429)retryUntil=Date.now()+1000*(error.parameters?.retry_after??5);
-    console.error("GAYBBS_POLLING_FAILURE count="+consecutiveFailures+" since_success_ms="+(Date.now()-lastSuccess),error instanceof Error?error.name:"unknown");
+    console.error("GAYBBS_POLLING_FAILURE count="+consecutiveFailures+" since_success_ms="+(Date.now()-lastSuccess),gaybbsErrorDiagnostic(error));
    }
    throw error;
   }
