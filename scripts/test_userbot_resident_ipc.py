@@ -79,6 +79,19 @@ class NativeCopyReceiptTests(unittest.TestCase):
             raw_text="@GayBBS_bot "+code, reply_markup=None)))
 
 
+class PostingMenuContractTests(unittest.TestCase):
+    def test_room_and_resident_menu_match_actual_product_contract(self):
+        import ast
+        import re
+        from userbot_room_smoke import EXPECTED_MENU as room_menu
+        renderer = pathlib.Path(__file__).resolve().parents[1] / "artifacts/bot/src/services/menuPanelRenderer.ts"
+        match = re.search(r"APPROVED_POSTING_ROWS\s*=\s*(\[[\s\S]*?\])\s*as const;", renderer.read_text(encoding="utf-8"))
+        self.assertIsNotNone(match)
+        product_menu = ast.literal_eval(match.group(1))
+        self.assertEqual(room_menu, product_menu)
+        self.assertEqual(EXPECTED_MENU, product_menu)
+
+
 class ResidentSafetyTests(unittest.TestCase):
     def test_health_only_reads_authorization(self):
         c = MockClient()

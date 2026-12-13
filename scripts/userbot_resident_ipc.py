@@ -26,7 +26,7 @@ ACTIONS = frozenset({"health", "bot_start_menu", "help_button_burst_smoke", "pro
 ROOM_READ_CHATS = frozenset({-1003847210571, -1002373696859, -1003770334893})
 EXPECTED_MENU = [
     ["相手募集", "募集+Room", "告知/予告"],
-    ["プロフ作成", "クリエーター有料ビデオ投稿"],
+    ["プロフ作成", "クリエーター投稿"],
     ["🔗ボタン作成", "検索/フィルター"],
     ["雑談", "紹介/招待", "操作説明"],
     ["🐞 不具合を報告"],
