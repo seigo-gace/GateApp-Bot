@@ -46,7 +46,9 @@ async def run(client):
             raise RuntimeError("CREATOR_DUPLICATE_SCREEN")
         return n
     try:
-        old=await snap()
+        prior=await recent()
+        active_editor=bool(prior and pack_editor(prior[0]))
+        old={m.id:fp(m) for m in prior}
         sent=await client.send_message(bot,"/start")
         # The adopted pack-list contract deliberately resumes the list on
         # plain /start. Do not discard a non-list pack draft or require home
@@ -55,6 +57,8 @@ async def run(client):
         if await client.get_messages(bot,ids=sent.id) is not None:
             raise RuntimeError("CREATOR_COMMAND_NOT_DELETED")
         steps.append("command_deleted")
+        if active_editor and not pack_editor(m):
+            raise RuntimeError("CREATOR_ACTIVE_EDITOR_NOT_PRESERVED")
         if pack_editor(m):
             # Active draft: verify resume only. Never cancel, save, or discard it.
             steps.append("pack_editor_resumed")
