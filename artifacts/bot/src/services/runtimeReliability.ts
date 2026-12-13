@@ -46,3 +46,25 @@ export class ActorQueue {
   }
  }
 }
+
+/** Preserve diagnostic class/code without printing Telegram payloads,
+ * database details, credentials, arbitrary messages or raw stacks. */
+export function gaybbsErrorDiagnostic(error:unknown):string{
+ const e=error&&typeof error==="object"?error as Record<string,unknown>:{};
+ const knownNames=new Set(["Error","TypeError","RangeError","TimeoutError","AbortError","FetchError","TelegramError","AggregateError","DatabaseError"]);
+ const name=typeof e.name==="string"&&knownNames.has(e.name)?e.name:"UnknownError";
+ const response=e.response&&typeof e.response==="object"?e.response as Record<string,unknown>:{};
+ const raw=response.error_code??e.code;
+ const http=typeof raw==="number"&&Number.isInteger(raw)&&raw>=400&&raw<=599?String(raw):null;
+ const network=new Set(["ECONNRESET","ECONNREFUSED","ETIMEDOUT","EAI_AGAIN","ENOTFOUND","EHOSTUNREACH","ENETUNREACH","EPIPE"]);
+ const sql=new Set(["23505","23503","23514","23502","40001","40P01","57014","55P03","42P01","42703","08006"]);
+ const code=http??(typeof raw==="string"&&(network.has(raw)||sql.has(raw))?raw:"unknown");
+ const message=typeof e.message==="string"?e.message:"";
+ const kind=/query is too old|query ID is invalid/i.test(message)?"callback_expired":
+  /message is not modified/i.test(message)?"message_unchanged":
+  /message to edit not found|message can.t be edited/i.test(message)?"edit_target_unavailable":
+  /message to delete not found/i.test(message)?"delete_target_missing":
+  /handler timeout|timed out|timeout/i.test(message)?"timeout":"unknown";
+ const frame=typeof e.stack==="string"?e.stack.match(/(?:^|[\\/])gaybbs\.mjs:(\d{1,9}):(\d{1,7})\b/m):null;
+ return "name="+name+" code="+code+" kind="+kind+(frame?" frame=gaybbs.mjs:"+frame[1]+":"+frame[2]:"");
+}
