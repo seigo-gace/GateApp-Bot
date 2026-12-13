@@ -181,6 +181,7 @@ function noticeHandlerFixture(options:{step?:string;data?:Record<string,unknown>
   }
   assert.equal(values[0],owner);
   assert.equal(values[2],draft.revision);
+  if(sql==="UPDATE public_post_drafts SET updated_at=NOW() WHERE owner_user_id=$1 AND module=$2 AND revision=$3 AND step NOT IN (\'cancelled\',\'published\',\'saved\') RETURNING owner_user_id")return {rows:[{owner_user_id:owner}]};
   if(sql==="UPDATE public_post_drafts SET data=jsonb_set(data,'{screenMessageId}',to_jsonb($4::integer),true) WHERE owner_user_id=$1 AND module=$2 AND revision=$3 RETURNING owner_user_id"){
    events.push(["bind",...values]);
    draft.data.screenMessageId=values[3];

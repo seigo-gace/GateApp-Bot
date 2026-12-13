@@ -16,7 +16,7 @@ import {deliverNextAnnouncementNotification} from "../src/services/announcementN
 import type {Telegram} from "telegraf";
 import {handleTumblrEntryBridge,recordTumblrEntryVisit} from "../src/services/tumblrGateEntry.js";
 import {getAuthorizedRoom,listAuthorizedRooms} from "../src/services/roomAccess.js";
-import {createRoom,createAnnouncement,markPostSourcePublished,beginDraft,getDraft} from "../src/services/publicPostRepository.js";
+import {createRoom,createAnnouncement,markPostSourcePublished,beginDraft,getDraft,activatePostDraft} from "../src/services/publicPostRepository.js";
 import {registerPostingHandlers} from "../src/bot/postingHandlers.js";
 import {purgeDisposableAnnouncements,purgeAbandonedDrafts} from "../src/services/announcementPurge.js";
 import {roomStatusMessage,updateNextRoomStatusMessage} from "../src/services/roomPostStatus.js";
@@ -717,6 +717,21 @@ try{
   `INSERT INTO public_post_drafts(owner_user_id,module,step,data,updated_at)
    VALUES(777501,'announcement','awaiting_text','{}'::jsonb,NOW()-INTERVAL '5 minutes')`);
  assert.equal(await currentDmTextOwner(777501),"announcement");
+ // Explicit re-entry must win over the intervening editor while preserving
+ // the exact draft revision, payload and publication identity.
+ const resumedOwner=777509;
+ const oldRoom=await beginDraft(resumedOwner,"room","awaiting_text",{title:"CI-only retained draft"});
+ await pool.query("UPDATE public_post_drafts SET updated_at=NOW()-INTERVAL '5 minutes' WHERE owner_user_id=$1 AND module='room'",[resumedOwner]);
+ await beginDraft(resumedOwner,"announcement","awaiting_text",{kind:"announcement",editField:"title"});
+ assert.equal(await currentDmTextOwner(resumedOwner),"announcement");
+ await activatePostDraft(resumedOwner,"room",oldRoom.revision);
+ assert.equal(await currentDmTextOwner(resumedOwner),"room");
+ assert.deepEqual(await getDraft(resumedOwner,"room"),oldRoom);
+ await assert.rejects(()=>activatePostDraft(resumedOwner,"room",oldRoom.revision+1),/POST_DRAFT_STALE/);
+ const oldNotice=(await getDraft(resumedOwner,"announcement"))!;
+ await activatePostDraft(resumedOwner,"announcement",oldNotice.revision);
+ assert.equal(await currentDmTextOwner(resumedOwner),"announcement");
+ assert.deepEqual(await getDraft(resumedOwner,"announcement"),oldNotice);
  await pool.query(
   `INSERT INTO room_host_sessions
     (owner_user_id,room_id,expected_revision,requested_action,expires_at,updated_at)

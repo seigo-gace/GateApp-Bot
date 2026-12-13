@@ -49,6 +49,15 @@ export async function bindDraftScreen(id:number,module:PostModule,revision:numbe
   [validOwner(id),module,revision,messageId]);
  if(r.rows.length!==1)throw new Error("POST_DRAFT_STALE");
 }
+/** Explicit user re-entry reclaims input ownership without changing the
+ * business revision or delivery key. Background screen binding must not do this. */
+export async function activatePostDraft(id:number,module:PostModule,revision:number):Promise<void>{
+ if(!Number.isSafeInteger(revision)||revision<=0)throw Error("POST_DRAFT_STALE");
+ const r=await pool.query(
+  "UPDATE public_post_drafts SET updated_at=NOW() WHERE owner_user_id=$1 AND module=$2 AND revision=$3 AND step NOT IN ('cancelled','published','saved') RETURNING owner_user_id",
+  [validOwner(id),module,revision]);
+ if(r.rows.length!==1)throw Error("POST_DRAFT_STALE");
+}
 /** Record only Bot-owned native sticker preview receipts on this notice revision. */
 export async function bindNoticeStickerPreviews(id:number,revision:number,previews:readonly {fileId:string;messageId:number|null}[]):Promise<void>{
  const r=await pool.query(

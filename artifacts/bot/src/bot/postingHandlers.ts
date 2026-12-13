@@ -11,7 +11,7 @@ import { listVerifiedTopics, getVerifiedTopic } from "../services/postingDeliver
 import { publishPost,assertFeatureReleased } from "../services/publishService.js";
 import { buildRoomCard, buildAnnouncementCard, validateAnnouncement,
   validateRoom,assertHttpsMeetingUrl,parseJstDateTime,parseRoomDetails,type AnnouncementKind } from "../services/postingDomain.js";
-import { beginDraft,getDraft,getWaitingDraft,updateDraft,bindDraftScreen,bindNoticeStickerPreviews,createRoom,createLinkButton,markRoomDraftSaved,
+import { beginDraft,getDraft,getWaitingDraft,updateDraft,bindDraftScreen,activatePostDraft,bindNoticeStickerPreviews,createRoom,createLinkButton,markRoomDraftSaved,
  createAnnouncement,markDraftPublished,markPostSourcePublished,saveAnnouncementEditorDraft,type PostModule,type EditorDraft } from "../services/publicPostRepository.js";
 import {BOARD_KEYS,BOARD_TITLES,type BoardKey,type PostPurpose,type VerifiedTopic} from "../services/topicRouting.js";
 import { currentMenuOrigin } from "../services/menuOriginRepository.js";
@@ -431,6 +431,7 @@ export async function startRoomEditor(telegram:Telegram,userId:number,screenId?:
   existing.data.screenMessageId=screenId;
  }
  if(existing?.data.roomEditSourceId&&existing.step==="awaiting_text"){
+  await activatePostDraft(userId,"room",existing.revision);
   const sourceId=Number(existing.data.roomEditSourceId);
   await showPostScreen(telegram,userId,existing,
    "✏️ 募集+Roomのタイトルと説明文を修正します。\n"+
@@ -448,6 +449,7 @@ export async function startRoomEditor(telegram:Telegram,userId:number,screenId?:
   return;
  }
  if(existing&&["preview","awaiting_text","awaiting_datetime","awaiting_room_url"].includes(existing.step)){
+  await activatePostDraft(userId,"room",existing.revision);
   if(existing.step==="awaiting_text"&&!existing.data.modeSelected&&
      !existing.data.title&&!existing.data.description){
    const first=await updateDraft(userId,"room",existing.revision,"preview",existing.data);
@@ -794,6 +796,7 @@ export async function startAnnouncementEditor(telegram:Telegram,userId:number,sc
  }
  if(existing&&["preview","awaiting_text","awaiting_datetime","awaiting_media"].includes(existing.step)&&
     existing.data.kind!=="recruitment"){
+  await activatePostDraft(userId,"announcement",existing.revision);
   if(existing.step==="awaiting_datetime"){
    await showPostScreen(telegram,userId,existing,
     "📅 日時を日本時間で1通送信してください。例：2026/11/20 20:00",
@@ -1619,7 +1622,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
   if(!privateDM(ctx)||ctx.message.text.startsWith("/"))return next();
   const owner=await currentDmTextOwner(ctx.from.id);
   if(owner!=="room"&&owner!=="announcement"&&owner!=="link")return next();
-  const current=owner==="announcement"?await getDraft(ctx.from.id,"announcement"):await getWaitingDraft(ctx.from.id);
+  const current=await getDraft(ctx.from.id,owner);
   if(!current||current.module!==owner||!["awaiting_text","awaiting_datetime","awaiting_room_url","awaiting_media"].includes(current.step))return next();
   const deleted=await removeUserWizardInput(ctx.telegram,ctx.chat.id,ctx.message.message_id);
   const warning=deleted?"":"\n⚠️ 入力メッセージを削除できませんでした。手動で削除してください。";
