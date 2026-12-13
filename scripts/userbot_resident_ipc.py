@@ -21,7 +21,7 @@ SOCKET_PATH = SECRETS / "userbot_verify.sock"
 MAX_REQUEST_BYTES = 2048
 MAX_RESPONSE_BYTES = 8192
 REQUEST_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
-ACTIONS = frozenset({"health", "bot_start_menu", "help_button_burst_smoke", "profile_button_smoke", "link_button_smoke", "link_registration_smoke", "link_inline_query_smoke", "link_send_saved_smoke", "link_photo_caption_smoke", "link_video_caption_smoke", "link_rich_flow_smoke", "room_private_smoke", "room_public_readback", "room_public_post_smoke", "profile_topics_readback", "profile_topics_by_id", "bug_report_inbox_provision", "bug_report_delivery_smoke", "topic_entry_audit", "video_sale_readback", "video_sale_payment_form", "tumblr_gate_entry_smoke", "tumblr_winner_dm_smoke", "spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"})
+ACTIONS = frozenset({"creator_navigation_smoke", "health", "bot_start_menu", "help_button_burst_smoke", "profile_button_smoke", "link_button_smoke", "link_registration_smoke", "link_inline_query_smoke", "link_send_saved_smoke", "link_photo_caption_smoke", "link_video_caption_smoke", "link_rich_flow_smoke", "room_private_smoke", "room_public_readback", "room_public_post_smoke", "profile_topics_readback", "profile_topics_by_id", "bug_report_inbox_provision", "bug_report_delivery_smoke", "topic_entry_audit", "video_sale_readback", "video_sale_payment_form", "tumblr_gate_entry_smoke", "tumblr_winner_dm_smoke", "spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"})
 # Project-approved groups only; never turn this into an arbitrary chat reader.
 ROOM_READ_CHATS = frozenset({-1003847210571, -1002373696859, -1003770334893})
 EXPECTED_MENU = [
@@ -56,6 +56,9 @@ async def process_request(client: Any, request: Any) -> dict[str, Any]:
         raise ValueError("ACTION_NOT_ALLOWLISTED")
     if not await client.is_user_authorized():
         raise RuntimeError("RESIDENT_USERBOT_NOT_AUTHORIZED")
+    if action == "creator_navigation_smoke":
+        from userbot_creator_navigation_smoke import run
+        return {"request_id":request_id,"action":action,**await run(client)}
     if action == "health":
         return {"request_id": request_id, "action": action, "authorized": True,
                 "connected": bool(client.is_connected()), "status": "PASS"}

@@ -765,3 +765,26 @@ class TumblrResidentAcceptanceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CurrentNoticeAndCreatorContractTests(unittest.TestCase):
+    def test_notice_requires_exact_actual_rich_actions_and_footer(self):
+        from userbot_notice_rich_smoke import FIELDS, FOOTER, TEST_TITLE, verify_preview, media_seen
+        buttons=[[SimpleNamespace(text=x) for x in FOOTER[0]]]
+        def message(actions, title=TEST_TITLE):
+            return SimpleNamespace(buttons=buttons,raw_text=title,to_dict=lambda:{"rich_message":{"blocks":[{"data":("post:announce:"+a+":7").encode()} for a in actions]+[{"_":"Photo"},{"_":"Document","mime_type":"video/mp4"}]}})
+        actual=message(FIELDS)
+        self.assertEqual(set(verify_preview(actual)),FIELDS)
+        self.assertTrue(media_seen(actual,"photo"))
+        self.assertTrue(media_seen(actual,"video"))
+        with self.assertRaisesRegex(RuntimeError,"NOTICE_RICH_ACTIONS_NOT_OBSERVED"):
+            verify_preview(message({"title"}))
+        with self.assertRaisesRegex(RuntimeError,"NOTICE_FIXTURE_PREVIEW_MISSING"):
+            verify_preview(message(FIELDS,"unrelated draft"))
+
+    def test_creator_only_uses_observed_callback_data(self):
+        from userbot_creator_navigation_smoke import cb
+        b=SimpleNamespace(data=b"menu:video")
+        m=SimpleNamespace(buttons=[[b,SimpleNamespace(data=b"menu:video:unknown")]])
+        self.assertIs(cb(m,b"menu:video"),b)
+        self.assertIsNone(cb(m,b"menu:listing"))
+        self.assertIsNone(cb(m,b"menu:purchase"))
