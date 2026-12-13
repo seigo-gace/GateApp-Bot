@@ -789,6 +789,14 @@ class CurrentNoticeAndCreatorContractTests(unittest.TestCase):
         self.assertIsNone(cb(m,b"menu:listing"))
         self.assertIsNone(cb(m,b"menu:purchase"))
 
+    def test_creator_active_pack_resume_requires_editor_controls(self):
+        from userbot_creator_navigation_smoke import pack_editor
+        def message(keys):
+            return SimpleNamespace(buttons=[[SimpleNamespace(data=k) for k in keys]])
+        self.assertTrue(pack_editor(message([b"pk:add|r42",b"pk:save|r42",b"pk:cancel|r42"])))
+        self.assertFalse(pack_editor(message([b"pk:home|r42",b"pk:new|r42"])))
+        self.assertFalse(pack_editor(message([b"pk:add|r42",b"pk:cancel|r42"])))
+
     def test_creator_resume_back_only_accepts_exact_revisioned_callback(self):
         from userbot_creator_navigation_smoke import cb
         good=SimpleNamespace(data=b"pk:home|r42")

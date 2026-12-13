@@ -13,6 +13,9 @@ def cb(msg,key):
                 return b
     return None
 
+def pack_editor(msg):
+    return bool(cb(msg,b"pk:add") and cb(msg,b"pk:save") and cb(msg,b"pk:cancel"))
+
 async def run(client):
     bot=await client.get_entity("CreateVdobot")
     if not getattr(bot,"bot",False) or str(getattr(bot,"username","")).lower()!="createvdobot":
@@ -48,10 +51,14 @@ async def run(client):
         # The adopted pack-list contract deliberately resumes the list on
         # plain /start. Do not discard a non-list pack draft or require home
         # until its actual, observed Back button has been used.
-        m=await wait(old,lambda x:home(x) or pack_list(x))
+        m=await wait(old,lambda x:home(x) or pack_list(x) or pack_editor(x))
         if await client.get_messages(bot,ids=sent.id) is not None:
             raise RuntimeError("CREATOR_COMMAND_NOT_DELETED")
         steps.append("command_deleted")
+        if pack_editor(m):
+            # Active draft: verify resume only. Never cancel, save, or discard it.
+            steps.append("pack_editor_resumed")
+            return {"status":"PASS","scope":"resume_only","steps":steps,"no_publication_or_payment":True}
         if pack_list(m):
             steps.append("pack_list_resumed")
             m=await click(m,b"pk:home",home)
@@ -60,7 +67,7 @@ async def run(client):
         steps.append("owned_video_list")
         m=await click(m,b"menu:home",home)
         steps.append("home_restored")
-        return {"status":"PASS","steps":steps,"no_publication_or_payment":True}
+        return {"status":"PASS","scope":"navigation","steps":steps,"no_publication_or_payment":True}
     except Exception as e:
         code=str(e)
         return {"status":"FAIL","steps":steps,"error":code if re.fullmatch(r"CREATOR_[A-Z0-9_]{1,80}",code) else "CREATOR_NAVIGATION_UNCLASSIFIED"}
