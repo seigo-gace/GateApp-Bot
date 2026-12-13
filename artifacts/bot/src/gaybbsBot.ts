@@ -2,7 +2,7 @@
 import https from "node:https";
 import { BOT_TOKEN } from "./config/env.js";
 import {installPollingTransport} from "./services/telegramPollingTransport.js";
-import {ActorQueue,boundTelegramCalls} from "./services/runtimeReliability.js";
+import {ActorQueue,boundTelegramCalls,gaybbsErrorDiagnostic} from "./services/runtimeReliability.js";
 import {openGayBbsMessageMutation,installGayBbsMessageMutation} from "./services/telegramMessageMutation.js";
 import { Markup, Telegraf } from "telegraf";
 import {registerSpoilerModeration,startSpoilerNoticeCleanup,isUnspoileredMedia} from "./bot/spoilerModeration.js";
@@ -378,7 +378,7 @@ async function main():Promise<void>{
   maintenance=maintainMenus().catch(error=>console.error("GAYBBS_MENU_MAINTENANCE_FAILED",error instanceof Error?error.name:"unknown"));
  };
  bot.catch(async(error,ctx)=>{
-  console.error("[GAYBBS_ERROR]",ctx.updateType,error instanceof Error?error.name:"unknown");
+  console.error("[GAYBBS_ERROR]",ctx.updateType,gaybbsErrorDiagnostic(error));
   // Telegraf handlerTimeout does not cancel middleware. Never advance the
   // polling offset while the timed-out handler is still running.
   await settling.get(ctx.update.update_id);
