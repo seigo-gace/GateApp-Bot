@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {ActorQueue,boundTelegramCalls} from "../src/services/runtimeReliability.js";
+import {ActorQueue,boundTelegramCalls,gaybbsErrorDiagnostic} from "../src/services/runtimeReliability.js";
 const hold=()=>{let release!:()=>void;const promise=new Promise<void>(r=>{release=r;});return {promise,release};};
 const unexpected=async()=>{throw Error("unexpected duplicate");};
 test("50 same-screen button presses invoke only one in-flight handler",async()=>{
@@ -36,4 +36,13 @@ test("API cancellation is propagated to actual call, not detached or retried",as
  const upstream=new AbortController();
  const result=fake.callApi("sendMessage",{}, {signal:upstream.signal});
  upstream.abort();await assert.rejects(result,/aborted/);assert.equal(count,1);
+});
+
+test("diagnostic retains known error codes without messages, credentials, payloads or paths",()=>{
+ const telegram={name:"TelegramError",response:{error_code:400},message:"query is too old private text SECRET_TEST",stack:"Error: secret\n at handler (/app/dist/gaybbs.mjs:301:42)"};
+ assert.equal(gaybbsErrorDiagnostic(telegram),"name=TelegramError code=400 kind=callback_expired frame=gaybbs.mjs:301:42");
+ assert.equal(gaybbsErrorDiagnostic({name:"DatabaseError",code:"23514",message:"private row"}),"name=DatabaseError code=23514 kind=unknown");
+ assert.equal(gaybbsErrorDiagnostic({name:"FetchError",code:"ECONNRESET"}),"name=FetchError code=ECONNRESET kind=unknown");
+ assert.equal(gaybbsErrorDiagnostic({name:"privateName",code:"SECRET_TEST",message:"token secret",stack:"/private/path.js:1:2"}),"name=UnknownError code=unknown kind=unknown");
+ assert.equal(gaybbsErrorDiagnostic(null),"name=UnknownError code=unknown kind=unknown");
 });
