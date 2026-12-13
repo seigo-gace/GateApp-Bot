@@ -752,6 +752,28 @@ async function showNoticeOriginUnavailable(t:Telegram,id:number,d:EditorDraft){
  await showPostScreen(t,id,d,"入口のトピックに告知/予告の投稿先登録がありません。別のトピックには投稿しません。下書きは保持しています。",
   Markup.inlineKeyboard([[Markup.button.callback("↩ 戻る",`post:announce:back:${d.revision}`)]]));
 }
+/** Render the actual persisted text-input field, including on menu re-entry.
+ * Never ask for two lines when the receiver expects only title/body/link. */
+function noticeTextInputGuide(data:Record<string,unknown>):string{
+ const field=String(data.editField||"initial");
+ const link=field==="link"?noticeUrlButton(data):undefined;
+ switch(field){
+  case "title":return "タイトルを入力してください。";
+  case "body":return "内容を入力してください。";
+  case "deadline":return "受付終了日時（YYYY/MM/DD HH:mm）または「なし」を入力してください。";
+  case "link":return (link?"現在のボタン："+link.text+"\n現在のURL："+link.url+"\n\n":"")+
+   "1行目：ボタン名\n2行目：HTTPS URL\n登録後はプレビューでボタンをタップして確認できます。「なし」で解除できます。";
+  case "media":return "画像・動画・ステッカーを送信してください（合計最大5件）。「なし」で解除できます。";
+  default:return "1行目：タイトル\n2行目：説明\n画像・動画・ステッカーもこの画面で送信できます。素材があれば文章は省略できます。";
+ }
+}
+async function showNoticeTextInput(telegram:Telegram,userId:number,d:EditorDraft):Promise<void>{
+ const field=String(d.data.editField||"initial");
+ const initial=field==="initial";
+ await showPostScreen(telegram,userId,d,noticeTextInputGuide(d.data),
+  Markup.inlineKeyboard([[Markup.button.callback(initial?"キャンセル":"↩ 戻る",
+   "post:announce:"+(initial?"cancel":"back")+":"+d.revision)]]));
+}
 /** Announcement is selected by its menu, not by an extra mandatory kind page. */
 export async function startAnnouncementEditor(telegram:Telegram,userId:number,screenId?:number):Promise<void>{
  const existing=await getDraft(userId,"announcement");
@@ -762,10 +784,12 @@ export async function startAnnouncementEditor(telegram:Telegram,userId:number,sc
  if(existing?.step==="saved"&&existing.data.kind!=="recruitment"){
   const {savedTemplate:_previous,noticeStickerPreviews:_receipts,...template}=existing.data;
   await clearNoticeStickerPreviews(telegram,userId,existing.data);
+  const hasContent=Boolean(noticeText(template).trim()||noticeMedia(template).length);
   const resumed=await updateDraft(userId,"announcement",existing.revision,
-   (noticeText(template).trim()||noticeMedia(template).length)?"preview":"awaiting_text",
-   {...template,savedTemplate:template});
-  await announcementScreen(telegram,userId,resumed);
+   hasContent?"preview":"awaiting_text",
+   {...template,savedTemplate:template,...(!hasContent?{editField:"initial"}:{})});
+  if(hasContent)await announcementScreen(telegram,userId,resumed);
+  else await showNoticeTextInput(telegram,userId,resumed);
   return;
  }
  if(existing&&["preview","awaiting_text","awaiting_datetime","awaiting_media"].includes(existing.step)&&
@@ -779,16 +803,13 @@ export async function startAnnouncementEditor(telegram:Telegram,userId:number,sc
     await showPostScreen(telegram,userId,existing,"画像・動画・ステッカーを送信してください（合計最大5件）。「なし」で解除、［戻る］でプレビューへ。",
      Markup.inlineKeyboard([[Markup.button.callback("↩ 戻る",`post:announce:back:${existing.revision}`)]]));
    }else if(existing.step==="awaiting_text"){
-    const prompt="1行目：タイトル\n2行目：説明\n画像・動画・ステッカーもこの画面で送信できます。素材があれば文章は省略できます。";
-    await showPostScreen(telegram,userId,existing,prompt,
-     Markup.inlineKeyboard([[Markup.button.callback("キャンセル",`post:announce:cancel:${existing.revision}`)]]));
+    await showNoticeTextInput(telegram,userId,existing);
    }else await announcementScreen(telegram,userId,existing);
   return;
  }
  const draft=await beginDraft(userId,"announcement","awaiting_text",
   {kind:"announcement",participation:"none",editField:"initial",...(screenId?{screenMessageId:screenId}:{})});
- await showPostScreen(telegram,userId,draft,"1行目：タイトル\n2行目：説明\n画像・動画・ステッカーもここで送信してください。素材がある場合、タイトル・説明は省略できます。",
-  Markup.inlineKeyboard([[Markup.button.callback("キャンセル",`post:announce:cancel:${draft.revision}`)]]));
+ await showNoticeTextInput(telegram,userId,draft);
 }
 export function registerPostingHandlers(bot:Telegraf):void{
  bot.command("publishprofile",async ctx=>{

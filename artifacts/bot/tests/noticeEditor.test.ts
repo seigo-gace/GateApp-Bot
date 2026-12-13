@@ -567,3 +567,28 @@ test("actual Telegraf HTTP transport sends Rich JSON and sticker attachment in o
   assert.ok(!requestBody.includes('https://api.telegram.org/file/'));
  }finally{file.mock.restore();network.mock.restore();await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
+
+test("reopening notice text editing preserves the exact field, revision and return action",async()=>{
+ for(const [field,expected] of [["title","タイトルを入力してください。"],["body","内容を入力してください。"],["link","1行目：ボタン名"]] as const){
+  const f=noticeHandlerFixture({step:"awaiting_text",data:{editField:field}});
+  try{
+   const before=structuredClone(f.draft);
+   await f.start();
+   assert.deepEqual(f.draft,before);
+   assert.deepEqual(f.events.map(e=>e[0]),["plain-edit"]);
+   assert.ok(f.events[0]![4].includes(expected));
+   assert.equal(f.events[0]![5].reply_markup.inline_keyboard[0][0].callback_data,"post:announce:back:7");
+  }finally{f.restore();}
+ }
+});
+test("empty saved notice resumes initial input rather than a blank Rich preview",async()=>{
+ const f=noticeHandlerFixture({step:"saved",data:{title:"",body:"",text:"",media:[],editField:"title"}});
+ try{
+  await f.start();
+  assert.equal(f.draft.step,"awaiting_text");
+  assert.equal(f.draft.data.editField,"initial");
+  assert.deepEqual(f.events.map(e=>e[0]),["update","plain-edit"]);
+  assert.match(f.events[1]![4],/1行目：タイトル/);
+  assert.equal(f.events[1]![5].reply_markup.inline_keyboard[0][0].callback_data,"post:announce:cancel:8");
+ }finally{f.restore();}
+});
