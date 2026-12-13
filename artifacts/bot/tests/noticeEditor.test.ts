@@ -593,3 +593,19 @@ test("empty saved notice resumes initial input rather than a blank Rich preview"
   assert.equal(f.events[1]![5].reply_markup.inline_keyboard[0][0].callback_data,"post:announce:cancel:8");
  }finally{f.restore();}
 });
+
+test("reopening initial notice with media restores actual Rich preview, not the plain guide",async()=>{
+ const f=noticeHandlerFixture({step:"awaiting_text",data:{editField:"initial",title:"",body:"",text:""}});
+ try{
+  const before=structuredClone(f.draft);
+  await f.start();
+  assert.deepEqual(f.draft,before);
+  assert.deepEqual(f.events.map(e=>e[0]),["editMessageText"]);
+  const payload=f.events[0]![1];
+  assert.deepEqual(payload.rich_message.blocks.slice(8),[
+   {type:"photo",photo:{type:"photo",media:"photo_1"}},
+   {type:"video",video:{type:"video",media:"video_2"}}
+  ]);
+  assert.deepEqual(payload.reply_markup.inline_keyboard.flat().map((b:any)=>b.text),["投稿する","キャンセル","下書き保存"]);
+ }finally{f.restore();}
+});

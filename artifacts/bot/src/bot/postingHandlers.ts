@@ -806,7 +806,12 @@ export async function startAnnouncementEditor(telegram:Telegram,userId:number,sc
     await showPostScreen(telegram,userId,existing,"画像・動画・ステッカーを送信してください（合計最大5件）。「なし」で解除、［戻る］でプレビューへ。",
      Markup.inlineKeyboard([[Markup.button.callback("↩ 戻る",`post:announce:back:${existing.revision}`)]]));
    }else if(existing.step==="awaiting_text"){
-    await showNoticeTextInput(telegram,userId,existing);
+    // The media-only initial flow already has a Rich preview with seven
+    // editable fields and final controls. Re-enter that same state rather
+    // than losing the preview and its actions behind a plain input guide.
+    if((!existing.data.editField||existing.data.editField==="initial")&&noticeMedia(existing.data).length>0)
+     await announcementScreen(telegram,userId,existing);
+    else await showNoticeTextInput(telegram,userId,existing);
    }else await announcementScreen(telegram,userId,existing);
   return;
  }
