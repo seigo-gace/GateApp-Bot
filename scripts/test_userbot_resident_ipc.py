@@ -788,3 +788,11 @@ class CurrentNoticeAndCreatorContractTests(unittest.TestCase):
         self.assertIs(cb(m,b"menu:video"),b)
         self.assertIsNone(cb(m,b"menu:listing"))
         self.assertIsNone(cb(m,b"menu:purchase"))
+
+    def test_creator_resume_back_only_accepts_exact_revisioned_callback(self):
+        from userbot_creator_navigation_smoke import cb
+        good=SimpleNamespace(data=b"pk:home|r42")
+        wrong=SimpleNamespace(data=b"pk:home|r0")
+        m=SimpleNamespace(buttons=[[wrong,good]])
+        self.assertIs(cb(m,b"pk:home"),good)
+        self.assertIsNone(cb(m,b"pk:cancel"))

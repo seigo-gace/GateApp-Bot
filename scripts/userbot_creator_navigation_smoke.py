@@ -32,6 +32,7 @@ async def run(client):
         raise RuntimeError("CREATOR_FRESH_SCREEN_MISSING")
     home=lambda m:bool(cb(m,b"menu:video") and cb(m,b"menu:stickers") and cb(m,b"menu:sales"))
     video=lambda m:bool(cb(m,b"menu:listing") and cb(m,b"menu:home"))
+    pack_list=lambda m:bool(cb(m,b"pk:home") and cb(m,b"pk:new") and cb(m,b"pk:kind_regular"))
     async def click(m,key,pred):
         b=cb(m,key)
         if b is None:raise RuntimeError("CREATOR_OBSERVED_CALLBACK_MISSING")
@@ -44,11 +45,17 @@ async def run(client):
     try:
         old=await snap()
         sent=await client.send_message(bot,"/start")
-        m=await wait(old,home)
-        steps.append("home")
+        # The adopted pack-list contract deliberately resumes the list on
+        # plain /start. Do not discard a non-list pack draft or require home
+        # until its actual, observed Back button has been used.
+        m=await wait(old,lambda x:home(x) or pack_list(x))
         if await client.get_messages(bot,ids=sent.id) is not None:
             raise RuntimeError("CREATOR_COMMAND_NOT_DELETED")
         steps.append("command_deleted")
+        if pack_list(m):
+            steps.append("pack_list_resumed")
+            m=await click(m,b"pk:home",home)
+        steps.append("home")
         m=await click(m,b"menu:video",video)
         steps.append("owned_video_list")
         m=await click(m,b"menu:home",home)
