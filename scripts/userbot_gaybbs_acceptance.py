@@ -15,7 +15,7 @@ import stat
 import subprocess
 import tempfile
 import uuid
-from userbot_gaybbs_navigation_smoke import TAG_CASES
+from userbot_gaybbs_navigation_smoke import TAG_CASES,CHOICE_CASES,choice_required
 from userbot_gaybbs_public_acceptance import PUBLIC_CASES, REQUIRED_STEPS as PUBLIC_REQUIRED
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -26,7 +26,7 @@ PRIVATE_ACTIONS=(
     "gaybbs_recruit_navigation_smoke","gaybbs_notice_private_smoke",
 )
 FIXTURE_ACTIONS=("gaybbs_profile_fixture_smoke",)+tuple(
-    "gaybbs_"+case+"_smoke" for case in sorted(TAG_CASES))
+    "gaybbs_"+case+"_smoke" for case in sorted(TAG_CASES|CHOICE_CASES))
 PUBLIC_ACTIONS=tuple("gaybbs_public_"+k+"_smoke" for k in sorted(PUBLIC_CASES))
 EXISTING_ACTIONS=tuple("gaybbs_existing_"+k+"_smoke" for k in ("room","link_text","link_photo","link_video","link_rich","bug_report"))
 ALL_ACTIONS=PRIVATE_ACTIONS+FIXTURE_ACTIONS+PUBLIC_ACTIONS+EXISTING_ACTIONS
@@ -92,6 +92,7 @@ def valid_result(action,result):
             return "profile_fixture_resumed" in steps or {"profile_fixture_input","profile_fixture_input_input_deleted"}<=steps
         return True
     case=action.removeprefix("gaybbs_").removesuffix("_smoke")
+    if case in CHOICE_CASES:return choice_required(case)<=steps
     if case not in TAG_CASES:return False
     _,_,_,cat,page=case.split("_")
     cat,page=int(cat),int(page)

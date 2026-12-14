@@ -766,7 +766,7 @@ function noticeTextInputGuide(data:Record<string,unknown>):string{
   case "body":return "内容を入力してください。画面下の通常のメッセージ入力欄から説明文を送信します。改行できます。";
   case "deadline":return "受付終了日時（YYYY/MM/DD HH:mm）または「なし」を入力してください。";
   case "link":return (link?"現在のボタン："+link.text+"\n現在のURL："+link.url+"\n\n":"")+
-   "1行目：ボタン名\n2行目：HTTPS URL\n登録後はプレビューでボタンをタップして確認できます。「なし」で解除できます。";
+   "画面下の通常のメッセージ入力欄に、次の2行を改行して入力し、1通で送信してください。\n1行目：ボタン名\n2行目：HTTPS URL\n例：詳しく見る\nhttps://example.com\n登録後はプレビューでボタンをタップして確認できます。「なし」で解除できます。";
   case "media":return "画像・動画・ステッカーを送信してください（合計最大5件）。「なし」で解除できます。";
   default:return "画面下の通常のメッセージ入力欄に、次の形式で入力して1通で送信してください。\n1行目：タイトル\n2行目：説明\n\n例：イベントのお知らせ\n詳しい内容はこちらです。\n画像・動画・ステッカーもこの画面で送信できます。素材があれば文章は省略できます。";
  }
@@ -1406,13 +1406,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
       await announcementDatePicker(ctx.telegram,ctx.from.id,next);
       return;
      }
-     await showPostScreen(ctx.telegram,ctx.from.id,next,
-     ({initial:"1行目：タイトル\n2行目：説明（画像・動画がある場合は省略可能）",title:"タイトルを入力してください。",body:"内容を入力してください。",
-       deadline:"受付終了日時（YYYY/MM/DD HH:mm）または「なし」を入力してください。",
-       link:(noticeUrlButton(d.data)?"現在のボタン："+noticeUrlButton(d.data)!.text+"\n現在のURL："+noticeUrlButton(d.data)!.url+"\n\n":"")+"1行目：ボタン名\n2行目：HTTPS URL\n登録後はプレビューでボタンをタップして確認できます。「なし」で解除できます。",
-       media:"画像・動画・ステッカーを送信してください（合計最大5件）。「なし」で解除できます。"}[editField]||"本文を入力してください。"),
-     Markup.inlineKeyboard([[Markup.button.callback("↩ 戻る",
-      `post:announce:back:${next.revision}`)]]));
+     await showNoticeTextInput(ctx.telegram,ctx.from.id,next);
    }else if(op==="joinmenu"){
      await ctx.answerCbQuery();
      await showPostScreen(ctx.telegram,ctx.from.id,d,"参加方法を選択してください。",Markup.inlineKeyboard([

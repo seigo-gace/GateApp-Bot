@@ -19,7 +19,23 @@ SEARCH_RECRUIT_FILTER=[3,2]
 TAG_PAGE_COUNTS=(1,2,5,3,2,1)
 TAG_CASES=frozenset("profile_tag_"+kind+"_"+str(cat)+"_"+str(page)
     for kind in ("like","love") for cat,count in enumerate(TAG_PAGE_COUNTS) for page in range(count))
-CASES=frozenset(("help","search","profile","utilities","recruit","profile_fixture"))|TAG_CASES
+# Frozen adopted catalogs. These must not be inferred from the actual
+# returned keyboard alone: omitted/renamed choices are regression failures.
+APPEARANCE_VALUES={
+ "h":("坊主","短髪","ソフモヒ","ベリーショート","ショート","普通","刈り上げ","パーマ","ミディアム","ロング"),
+ "b":("チビ","ガッチビ","細身","細マッチョ","普通","筋肉質","マッチョ","ガッチリ","ガチムチ","ガチポ","ムッチリ","ぽっちゃり","デブ")
+}
+AREA_VALUES={
+ "北海道":("北海道",),"東北":("青森","秋田","岩手","山形","宮城","福島"),"甲信越":("新潟","長野","山梨"),
+ "北陸":("富山","石川","福井"),"北関東":("群馬","栃木","茨城"),"東京":("池袋","新宿","渋谷","品川","都心","区東部","都下"),
+ "南関東":("千葉","埼玉","横須賀・湘南・小田原","横浜・川崎","町田・相模原・厚木"),
+ "東海":("静岡","愛知","岐阜","三重"),"関西":("滋賀","京都","大阪キタ","大阪ミナミ","兵庫","奈良","和歌山"),
+ "中国":("鳥取","島根","岡山","広島","山口"),"四国":("徳島","香川","愛媛","高知"),
+ "九州":("福岡","大分","佐賀","長崎","熊本","宮崎","鹿児島"),"沖縄":("沖縄",)
+}
+AREA_CASES=tuple("profile_area_"+str(i) for i in range(len(AREA_VALUES)))
+CHOICE_CASES=frozenset(("profile_appearance_h","profile_appearance_b")+AREA_CASES)
+CASES=frozenset(("help","search","profile","utilities","recruit","profile_fixture"))|TAG_CASES|CHOICE_CASES
 TEST_TITLE="E2E動作検証（未投稿）"
 TEST_PROFILE_TITLE="E2E専用プロフィール（非公開）"
 
@@ -363,6 +379,104 @@ async def profile_tag_case(f,case):
         raise RuntimeError("TAG_RESTORE_MISMATCH")
     await f.click("✅ 保存",rb"pc:[1-9][0-9]*:savepanel",fixture_profile,"tag_back_profile")
 
+def option_values(m):
+    return tuple(x.removeprefix("▫️ ").removeprefix("✅ ") for x in labels(m)
+                 if x.startswith(("▫️ ","✅ ")) and x!="✅ 保存")
+
+def selected_values(m):
+    return tuple(x.removeprefix("✅ ") for x in labels(m) if x.startswith("✅ ") and x!="✅ 保存")
+
+def normalized_buttons(m):
+    # Compare real button transport, label, row and native style, ignoring
+    # only the changing revision component of an observed callback.
+    raw_rows=getattr(getattr(m,"reply_markup",None),"rows",None)
+    result=[]
+    for row in raw_rows if raw_rows is not None else (getattr(m,"buttons",None) or []):
+        cells=row.buttons if hasattr(row,"buttons") else row
+        out=[]
+        for b in cells:
+            native=getattr(b,"button",b)
+            action=getattr(native,"type",None)
+            data=getattr(b,"data",None) or getattr(native,"data",None) or getattr(action,"data",None)
+            if isinstance(data,bytes):
+                try:d=data.decode("ascii")
+                except UnicodeDecodeError:d="NON_ASCII_CALLBACK"
+                d=re.sub(r"(?<=:)[1-9][0-9]*(?=:|$)","REV",d,count=1)
+                transport=("callback",d)
+            else:
+                url=getattr(b,"url",None) or getattr(native,"url",None) or getattr(action,"url",None)
+                copy=getattr(native,"copy_text",None) or getattr(action,"copy_text",None)
+                transport=("url",url) if url else ("copy",copy) if copy else ("type",type(action or native).__name__)
+            style=getattr(native,"style",None)
+            if hasattr(style,"to_dict"):style=style.to_dict()
+            out.append((b.text,transport,repr(style)))
+        result.append(tuple(out))
+    return tuple(result)
+
+def area_layout(values):
+    entries=list(values)+["↩ 戻る"]
+    cols=2 if any(len(v)>=9 for v in values) else 4 if len(entries)%3==1 and len(entries)>=7 else 3
+    return [len(entries[i:i+cols]) for i in range(0,len(entries),cols)]+[1]
+
+async def profile_choice_case(f,case):
+    await f.click("プロフ作成",rb"dm:profile",fixture_profile,"choice_fixture")
+    parent_text=body(f.screen)
+    parent_layout=normalized_buttons(f.screen)
+    await f.click("容姿/エリア",rb"pc:[1-9][0-9]*:appearance",
+                  lambda m:rows(m)==APPEARANCE_ROWS,"choice_appearance")
+    appearance_text=body(f.screen)
+    appearance_layout=normalized_buttons(f.screen)
+    if case.startswith("profile_appearance_"):
+        key=case[-1]
+        expected=APPEARANCE_VALUES[key]
+        layout=[3,3,3,2,1] if key=="h" else [3,3,3,3,2,1]
+        await f.click("髪型" if key=="h" else "体型",rb"pf:ap:[1-9][0-9]*:open:"+key.encode(),
+                      lambda m:sizes(m)==layout and option_values(m)==expected,"choice_catalog")
+        original=selected_values(f.screen)
+        if len(original)>1:raise RuntimeError("CHOICE_MULTIPLE_SELECTION")
+        pattern=rb"pf:ap:[1-9][0-9]*:"+key.encode()+rb":[0-9]+"
+        if original:
+            await f.click("✅ "+original[0],pattern,lambda m:not selected_values(m),"choice_clear_original")
+        for i,value in enumerate(expected):
+            await f.click("▫️ "+value,pattern,lambda m:sizes(m)==layout and option_values(m)==expected and selected_values(m)==(value,) and "現在："+value in body(m),"choice_select_"+str(i))
+            await f.click("✅ "+value,pattern,lambda m:sizes(m)==layout and option_values(m)==expected and not selected_values(m) and "現在：未設定" in body(m),"choice_clear_"+str(i))
+        if original:
+            await f.click("▫️ "+original[0],pattern,lambda m:selected_values(m)==original,"choice_restore_original")
+        await f.click("↩ 戻る",rb"pf:ap:[1-9][0-9]*:back",
+                      lambda m:body(m)==appearance_text and normalized_buttons(m)==appearance_layout,"choice_appearance_back")
+    else:
+        # No persisted area is overwritten. A fixture left by a failed prior
+        # case with nonempty area requires reconciliation before this case.
+        if "エリア：未設定" not in appearance_text:raise RuntimeError("AREA_FIXTURE_NOT_EMPTY")
+        index=int(case.rsplit("_",1)[1])
+        region=list(AREA_VALUES)[index]
+        expected=AREA_VALUES[region]
+        blocks=lambda m:option_values(m)==tuple(AREA_VALUES) and sizes(m)==area_layout(tuple(AREA_VALUES)) and "全国13ブロック" in body(m)
+        await f.click("エリア",rb"pf:ap:[1-9][0-9]*:area",blocks,"choice_catalog")
+        blocks_layout=normalized_buttons(f.screen)
+        if len(expected)==1:
+            p=rb"pf:ar:[1-9][0-9]*:r:"+str(index).encode()
+            await f.click("▫️ "+region,p,lambda m:blocks(m) and selected_values(m)==(region,) and region+" ＞ "+region in body(m),"choice_select_0")
+            await f.click("✅ "+region,p,lambda m:blocks(m) and not selected_values(m),"choice_clear_0")
+        else:
+            children=lambda m:option_values(m)==expected and sizes(m)==area_layout(expected) and region+"｜エリアを選択" in body(m)
+            await f.click("▫️ "+region,rb"pf:ar:[1-9][0-9]*:r:"+str(index).encode(),children,"choice_region_open")
+            for i,value in enumerate(expected):
+                p=rb"pf:ar:[1-9][0-9]*:a:"+str(i).encode()
+                await f.click("▫️ "+value,p,lambda m:children(m) and selected_values(m)==(value,) and region+" ＞ "+value in body(m),"choice_select_"+str(i))
+                await f.click("✅ "+value,p,lambda m:children(m) and not selected_values(m) and "現在：未設定" in body(m),"choice_clear_"+str(i))
+            await f.click("↩ 戻る",rb"pf:ar:[1-9][0-9]*:back",lambda m:blocks(m) and normalized_buttons(m)==blocks_layout,"choice_region_back")
+        await f.click("↩ 戻る",rb"pf:ar:[1-9][0-9]*:back",lambda m:body(m)==appearance_text and normalized_buttons(m)==appearance_layout,"choice_appearance_back")
+    await f.click("戻る",rb"pf:ap:[1-9][0-9]*:back",lambda m:fixture_profile(m) and body(m)==parent_text and normalized_buttons(m)==parent_layout,"choice_parent_back")
+
+def choice_required(case):
+    if case not in CHOICE_CASES:return set()
+    count=len(APPEARANCE_VALUES[case[-1]]) if case.startswith("profile_appearance_") else len(list(AREA_VALUES.values())[int(case.rsplit("_",1)[1])])
+    required={"menu_exact_11","choice_fixture","choice_appearance","choice_catalog","choice_appearance_back","choice_parent_back"}
+    required|={prefix+str(i) for prefix in ("choice_select_","choice_clear_") for i in range(count)}
+    if case.startswith("profile_area_") and count>1:required|={"choice_region_open","choice_region_back"}
+    return required
+
 async def run(client:Any,case="search"):
     if case not in CASES:return {"status":"FAIL","error":"GAYBBS_CASE_NOT_ALLOWED","steps":[]}
     f=None
@@ -375,6 +489,8 @@ async def run(client:Any,case="search"):
         await f.start()
         if case in TAG_CASES:
             await profile_tag_case(f,case)
+        elif case in CHOICE_CASES:
+            await profile_choice_case(f,case)
         else:
             await {"help":help_case,"search":search_case,"profile":profile_case,"utilities":utilities_case,
                    "recruit":recruit_case,"profile_fixture":profile_fixture_case}[case](f)
