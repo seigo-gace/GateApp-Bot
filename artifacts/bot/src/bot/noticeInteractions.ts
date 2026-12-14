@@ -9,6 +9,7 @@ import {escapeProfileHtml} from "../services/profileCore.js";
 import {removeUserWizardInput,showWizardScreen} from "../services/dmWizardScreen.js";
 import {deletePublishedNotice,noticeDeletionAvailable} from "../services/noticePublishedDeletion.js";
 import {styledInlineButton} from "../services/inlineButtonStyle.js";
+import {noticeEditAvailable} from "../services/noticePublishedEdit.js";
 
 type NoticeEntry={id:number;owner:number;text:string;participation:"none"|"public"|"approved_only";
  status:string;accept:boolean;deadline:Date|null};
@@ -79,6 +80,7 @@ async function showNoticeOwner(telegram:Telegram,owner:number,id:number,screenId
     Markup.button.callback("🙋 応募者を見る",`notice:owner:list:${id}:0:waiting`)],
    [Markup.button.callback("✉️ 一斉DM",`notice:owner:broadcast:${id}:all`),
     Markup.button.callback("📨 DM履歴",`notice:owner:history:${id}`)],
+   ...(await noticeEditAvailable(owner,id)?[[Markup.button.callback("✏️ 編集","notice:owner:edit:"+id)]]:[]),
    ...(await noticeDeletionAvailable(owner,id)?[[styledInlineButton("🗑 削除","notice:owner:delete:"+id,"danger")]]:[]),
   ]));
 }
@@ -157,13 +159,8 @@ export function registerNoticeInteractionHandlers(bot:Telegraf):void{
   const id=Number(ctx.match[1]),owner=ctx.from.id;
   if(!await noticeDeletionAvailable(owner,id)){await ctx.answerCbQuery("対象の投稿を確認できません");return;}
   await ctx.answerCbQuery();
-  await ctx.editMessageReplyMarkup(Markup.inlineKeyboard([
-   [Markup.button.callback("👥 参加者を見る",`notice:owner:list:${id}:0:accepted`),
-    Markup.button.callback("🙋 応募者を見る",`notice:owner:list:${id}:0:waiting`)],
-   [Markup.button.callback("✉️ 一斉DM",`notice:owner:broadcast:${id}:all`),
-    Markup.button.callback("📨 DM履歴",`notice:owner:history:${id}`)],
-   [styledInlineButton("🗑 削除","notice:owner:delete:"+id,"danger")]
-  ]).reply_markup);
+  await showNoticeOwner(ctx.telegram,owner,id,
+   "message" in ctx.callbackQuery?ctx.callbackQuery.message?.message_id:undefined);
  });
  bot.action(/^notice:join:([A-Za-z0-9_-]{32})$/,async ctx=>{
   if(ctx.chat?.type!=="private")return;

@@ -1,5 +1,6 @@
 import {noticeParts,noticeText,noticeJoin,noticeMedia,noticeEdit,validateNotice,noticeCard,noticeUrlButton,noticeStickerPreviews,resolveNoticeDestination} from "../services/noticeEditor.js";
 import {showPublishedNoticeOwner} from "./noticeInteractions.js";
+import {loadPublishedNotice,applyPublishedNoticeEdit} from "../services/noticePublishedEdit.js";
 import {prepareNoticeRich} from "../services/noticeRichMedia.js";
 import { Markup, type Telegraf, type Telegram, type Context } from "telegraf";
 import {pool} from "../db/index.js";
@@ -634,7 +635,7 @@ export async function startLinkEditor(telegram:Telegram,userId:number,screenId?:
 export function announcementPanel(d:EditorDraft):WizardKeyboard{
  const rev=d.revision;
  const b=(text:string,op:string)=>Markup.button.callback(text,`post:announce:${op}:${rev}`);
- return Markup.inlineKeyboard([[b("投稿する","publish"),b("キャンセル","cancel"),b("下書き保存","save")]]);
+ return Markup.inlineKeyboard([d.data.noticeEditSourceId?[Markup.button.callback("変更を反映",`notice:owner:apply:${rev}`),b("キャンセル","cancel")]:[b("投稿する","publish"),b("キャンセル","cancel"),b("下書き保存","save")]]);
 }
 export function announcementSummary(d:EditorDraft):string{
  const {title,body}=noticeParts(d.data);
@@ -1375,6 +1376,42 @@ export function registerPostingHandlers(bot:Telegraf):void{
   if(!privateDM(ctx))return;
   await startAnnouncementEditor(ctx.telegram,ctx.from.id);
  });
+ bot.action(/^notice:owner:edit:(\d+)$/,async ctx=>{
+  if(!privateDM(ctx))return;
+  try{
+   const id=Number(ctx.match[1]),owner=ctx.from.id;
+   const screen="message" in ctx.callbackQuery?ctx.callbackQuery.message:undefined;
+   if(screen?.chat.id!==owner||!Number.isSafeInteger(screen.message_id))throw Error("NOTICE_EDIT_SCREEN_INVALID");
+   const existing=await getDraft(owner,"announcement");
+   if(existing?.data.noticeEditSourceId===id&&existing.step==="preview"){
+    await bindDraftScreen(owner,"announcement",existing.revision,screen.message_id);
+    await activatePostDraft(owner,"announcement",existing.revision);
+    await ctx.answerCbQuery();await announcementScreen(ctx.telegram,owner,{...existing,data:{...existing.data,screenMessageId:screen.message_id}});return;
+   }
+   const source=await loadPublishedNotice(owner,id);
+   const d=await beginDraft(owner,"announcement","preview",{...source.data,noticeEditSourceId:id,
+    noticeEditSourceRevision:source.revision,screenMessageId:screen.message_id},true);
+   await ctx.answerCbQuery();await announcementScreen(ctx.telegram,owner,d);
+  }catch{await ctx.answerCbQuery("編集中の下書きまたは公開投稿を確認してください。既存の内容は保持されています。");}
+ });
+ bot.action(/^notice:owner:apply:(\d+)$/,async ctx=>{
+  if(!privateDM(ctx))return;
+  const owner=ctx.from.id,rev=Number(ctx.match[1]),d=await getDraft(owner,"announcement");
+  const screen="message" in ctx.callbackQuery?ctx.callbackQuery.message:undefined;
+  if(!d||d.step!=="preview"||d.revision!==rev||!d.data.noticeEditSourceId||d.data.noticePickerStage||
+     screen?.chat.id!==owner||screen?.message_id!==d.data.screenMessageId){
+   await ctx.answerCbQuery("古い編集操作です。");return;
+  }
+  try{
+   await applyPublishedNoticeEdit(ctx.telegram,owner,Number(d.data.noticeEditSourceId),Number(d.data.noticeEditSourceRevision),d.data);
+   await markDraftPublished(owner,"announcement",rev);
+   await ctx.answerCbQuery("元の投稿を更新しました");
+   await showPublishedNoticeOwner(ctx.telegram,owner,Number(d.data.noticeEditSourceId),screen.message_id);
+  }catch(e){
+   const code=e instanceof Error?e.message:"";
+   await ctx.answerCbQuery(code==="NOTICE_EDIT_MEDIA_CHANGE_UNSUPPORTED"||code==="NOTICE_EDIT_ANCHOR_CHANGE_UNSUPPORTED"?"既存素材や投稿形式を変える編集は未対応です。元投稿は変更していません。":"変更結果を確認できません。重複投稿は行いません。",{show_alert:true});
+  }
+ });
  bot.action(/^post:announce:(title|body|date|deadline|link|media|joinmenu|join|destination|topics|back|publish|save|cancel):(\d+)(?::(public|approved_only|none))?$/,async ctx=>{
   if(!privateDM(ctx))return;
   const op=ctx.match[1],rev=Number(ctx.match[2]);
@@ -1394,6 +1431,9 @@ export function registerPostingHandlers(bot:Telegraf):void{
    }
   }
   try{
+   if(d.data.noticeEditSourceId&&["destination","publish","topics","save"].includes(op)){
+    await ctx.answerCbQuery("公開済み投稿の編集です。変更を反映してください。");return;
+   }
    if(["title","body","deadline","link","media"].includes(op)){
      const editField=op;
      const next=await updateDraft(ctx.from.id,"announcement",rev,
@@ -1472,6 +1512,11 @@ export function registerPostingHandlers(bot:Telegraf):void{
     await ctx.answerCbQuery("下書きを保存しました");
     await ctx.editMessageText("✅ 告知/予告を非公開保存しました。投稿メニューから再開できます。");
    }else if(op==="cancel"){
+    if(d.data.noticeEditSourceId){
+     await updateDraft(ctx.from.id,"announcement",rev,"cancelled",{cancelled:true});
+     await clearNoticeStickerPreviews(ctx.telegram,ctx.from.id,d.data);
+     await ctx.answerCbQuery();await showPublishedNoticeOwner(ctx.telegram,ctx.from.id,Number(d.data.noticeEditSourceId),Number(d.data.screenMessageId)||undefined);return;
+    }
     const old=d.data.savedTemplate;
     const saved=old&&typeof old==="object"&&!Array.isArray(old)?
      old as Record<string,unknown>:null;
@@ -2390,6 +2435,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
     if(!draft||draft.step!=="preview"||draft.revision!==revision)
      throw new Error("投稿下書きが変更されています。");
     if(module==="announcement"&&(draft.data.kind==="announcement"||draft.data.kind==="preview")){
+     if(draft.data.noticeEditSourceId)throw Error("NOTICE_EDIT_CANNOT_PUBLISH");
      if(draft.data.topicId!==topicId)throw Error("ANNOUNCEMENT_DESTINATION_STALE");
      const origin=await currentNoticeOrigin(ctx.from.id);
      if(origin&&(origin.chatId!==destination.chatId||origin.threadId!==destination.threadId))

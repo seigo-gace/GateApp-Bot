@@ -6,6 +6,7 @@ import {backfillRecruitmentCards} from "../src/services/recruitmentCardBackfill.
 import {renderRecruitmentPreview,renderRecruitmentCard,type RecruitmentInput} from "../src/services/recruitmentCompose.js";
 import {resolveRecruitmentPanel} from "../src/services/recruitmentPublicView.js";
 import {runMigrations} from "../src/db/migrate.js";
+import {loadPublishedNotice,applyPublishedNoticeEdit} from "../src/services/noticePublishedEdit.js";
 import {applyPublishedRecruitmentEdit,deletePublishedRecruitment} from "../src/services/recruitmentPublishedEdit.js";
 import {observeRecruitmentContact,refreshNextRecruitmentContact} from "../src/services/recruitmentContactRefresh.js";
 import {pool,closePool,configureGaybbsDatabaseWaits} from "../src/db/index.js";
@@ -950,6 +951,27 @@ try{
  }
  assert.notEqual(publications[0],publications[1]);
  assert.deepEqual(sentStickers,["ci_sticker_1","ci_sticker_2"]);
+ const editNoticeId=Number(publications[0]);
+ const originalNotice=await loadPublishedNotice(publicationOwner,editNoticeId);
+ let noticeEditCalls=0;
+ const noticeEditTelegram={
+  editMessageText:async(chat:number,msg:number,_inline:unknown,body:string,extra:any)=>{
+   assert.equal(chat,-1002373696859);assert.equal(msg,90001);assert.match(body,/CI notice edited/);noticeEditCalls++;
+   return {chat:{id:chat},message_id:msg,reply_markup:extra.reply_markup};
+  },sendMessage:async()=>{throw Error("NOTICE_EDIT_MUST_NOT_SEND");},deleteMessage:async()=>{throw Error("NOTICE_EDIT_MUST_NOT_DELETE");}
+ } as unknown as Telegram;
+ await assert.rejects(loadPublishedNotice(publicationOwner+1,editNoticeId),/NOTICE_EDIT_RECEIPT_UNVERIFIED/);
+ await assert.rejects(applyPublishedNoticeEdit(noticeEditTelegram,publicationOwner,editNoticeId,originalNotice.revision+1,originalNotice.data),/NOTICE_EDIT_STALE/);
+ await assert.rejects(applyPublishedNoticeEdit(noticeEditTelegram,publicationOwner,editNoticeId,originalNotice.revision,{...originalNotice.data,media:[]}),/NOTICE_EDIT_MEDIA_CHANGE_UNSUPPORTED/);
+ assert.equal(noticeEditCalls,0);
+ const edited=await applyPublishedNoticeEdit(noticeEditTelegram,publicationOwner,editNoticeId,originalNotice.revision,{...originalNotice.data,title:"CI notice edited",body:"changed",participation:"none"});
+ assert.equal(edited.messageId,90001);assert.equal(noticeEditCalls,1);
+ const afterNotice=await loadPublishedNotice(publicationOwner,editNoticeId);
+ assert.deepEqual(afterNotice.ids,originalNotice.ids);assert.equal(afterNotice.revision,originalNotice.revision+1);
+ assert.equal(afterNotice.data.text,"CI notice edited\nchanged");assert.equal(afterNotice.row.accept_applications,false);
+ assert.deepEqual(afterNotice.data.media,originalNotice.data.media);
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM posting_deliveries WHERE source_type='announcement' AND source_id=$1",[String(editNoticeId)])).rows[0].n,1);
+ console.log("GAYBBS_DB_NOTICE_EDIT_SAME_ORIGINAL_RECEIPT=PASS");
  console.log("GAYBBS_DB_NOTICE_REAL_CALLBACK_REPEAT_PUBLICATION=PASS");
  console.log("GAYBBS_DB_NOTICE_ENTRY_OWNER_AND_KIND=PASS");
  console.log("GAYBBS_DB_STANDALONE_NOTICE_PARTICIPATION=PASS");

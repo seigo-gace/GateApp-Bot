@@ -12,7 +12,7 @@ function validOwner(id:number):number{
  return id;
 }
 export async function beginDraft(id:number,module:PostModule,step:EditorDraft["step"],
- data:Record<string,unknown>={}):Promise<EditorDraft>{
+ data:Record<string,unknown>={},preserveActive=false):Promise<EditorDraft>{
  // Standalone notice sources retain their request key after temporary drafts
  // are removed. Allocate above the owner's previous legacy announcement keys
  // so a new notice never aliases an earlier source/delivery. Other modules
@@ -27,7 +27,9 @@ export async function beginDraft(id:number,module:PostModule,step:EditorDraft["s
     ON CONFLICT(owner_user_id,module) DO UPDATE SET
      step=EXCLUDED.step,data=EXCLUDED.data,
      revision=GREATEST(public_post_drafts.revision+1,EXCLUDED.revision),updated_at=NOW()
-    RETURNING step,data,revision`,[validOwner(id),step,JSON.stringify(data)]);
+    WHERE NOT $4::boolean OR public_post_drafts.step IN ('published','cancelled')
+    RETURNING step,data,revision`,[validOwner(id),step,JSON.stringify(data),preserveActive]);
+  if(r.rows.length!==1)throw Error("POST_ACTIVE_DRAFT_PRESERVED");
   return {module,...r.rows[0]};
  }
  const r=await pool.query(

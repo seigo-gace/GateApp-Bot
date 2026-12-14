@@ -185,6 +185,20 @@ export function createTelegramDispatcher(telegram:Telegram){
     throw error;
    }
   },
+  async reviseCaption(t:TransportTarget,messageId:number,message:TransportMessage):Promise<void>{
+   assertTarget(t);
+   if(!Number.isSafeInteger(messageId)||messageId<=0||message.text.length>1024)
+    throw Error("MPB_CAPTION_EDIT_INVALID");
+   const keyboard=message.buttons===undefined?undefined:
+    markup(message.buttons)??{reply_markup:{inline_keyboard:[]}};
+   try{
+    const ack=await telegram.editMessageCaption(t.chatId,messageId,undefined,message.text,{
+     ...(message.parseMode?{parse_mode:message.parseMode}:{}),...keyboard});
+    assertOriginalEditReceipt(ack,t.chatId,messageId);
+    if(keyboard&&!sameTransportButtons((ack as {reply_markup?:{inline_keyboard?:unknown}}).reply_markup?.inline_keyboard??[],keyboard.reply_markup.inline_keyboard))
+     throw Error("MPB_EDIT_KEYBOARD_RECEIPT_MISMATCH");
+   }catch(error){if(!telegramEditAlreadyMatches(error))throw error;}
+  },
   async cancel(t:TransportTarget,messageId:number):Promise<void>{
    assertTarget(t);
    if(!Number.isSafeInteger(messageId)||messageId<=0)throw new Error("MPB_MESSAGE_ID_INVALID");
