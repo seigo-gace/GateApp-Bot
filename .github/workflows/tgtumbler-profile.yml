@@ -37,7 +37,7 @@ jobs:
       - name: Install Telegram protocol dependency for real IPC request-shape tests
         run: python3 -m pip install 'Telethon>=1.40,<2'
       - name: Verify resident Userbot IPC and secure report inbox tests
-        run: cd scripts && python3 -m unittest -q test_userbot_resident_ipc
+        run: cd scripts && python3 -m unittest -q test_userbot_resident_ipc test_userbot_gaybbs_acceptance
       - name: Typecheck existing Bot plus profile
         run: pnpm --dir artifacts/bot run typecheck
       - name: Verify Room common 4-3-2 UI, application, lifecycle, and published edit regressions

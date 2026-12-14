@@ -348,6 +348,8 @@ async def process_request(client: Any, request: Any) -> dict[str, Any]:
                 "gaybbs_profile_navigation_smoke":"profile","gaybbs_utilities_navigation_smoke":"utilities"}[action]
         return {"request_id": request_id, "action": action, **await run(client,case)}
     if action == "gaybbs_notice_private_smoke":
+        from userbot_gaybbs_navigation_smoke import assert_test_account
+        await assert_test_account(client)
         import io, base64
         from userbot_notice_rich_smoke import run
         from userbot_link_photo_caption_smoke import png

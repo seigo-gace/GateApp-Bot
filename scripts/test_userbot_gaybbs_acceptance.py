@@ -1,0 +1,43 @@
+"""Offline verification of the existing resident acceptance runner; no Telegram."""
+import asyncio
+import unittest
+from unittest.mock import AsyncMock
+from userbot_gaybbs_acceptance import execute, valid_result, REQUIRED
+
+class RunnerTests(unittest.TestCase):
+    def test_aggregate_requires_actual_steps_not_status_only(self):
+        a="gaybbs_help_navigation_smoke"
+        r={"action":a,"status":"PASS","no_public_post":True,"steps":list(REQUIRED[a])}
+        self.assertTrue(valid_result(a,r))
+        r["steps"].pop()
+        self.assertFalse(valid_result(a,r))
+    def test_missing_account_identity_never_calls_live_tests(self):
+        a="bot_start_menu"
+        ipc=AsyncMock(return_value={"status":"PASS","authorized":True,"connected":True})
+        report=asyncio.run(execute([a],ipc,lambda:(1,2),lambda _:None))
+        self.assertEqual(report[a]["status"],"BLOCKED")
+        ipc.assert_awaited_once_with("health")
+    def test_postflight_mismatch_is_not_pass_and_blocks_next(self):
+        a,b="bot_start_menu","help_button_burst_smoke"
+        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16}
+        menu={"status":"PASS","action":a,"menu_matches_contract":True,"row_sizes":[3,2,2,3,1]}
+        ipc=AsyncMock(side_effect=[good,good,menu,{**good,"account_fingerprint":"b"*16}])
+        report=asyncio.run(execute([a,b],ipc,lambda:(1,2),lambda _:None))
+        self.assertEqual(report[a]["status"],"NOT_VERIFIED")
+        self.assertEqual(report[b]["status"],"BLOCKED")
+    def test_verified_case_is_pass_and_failure_is_not_retried(self):
+        a,b,c="bot_start_menu","help_button_burst_smoke","gaybbs_help_navigation_smoke"
+        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16}
+        menu={"status":"PASS","action":a,"menu_matches_contract":True,"row_sizes":[3,2,2,3,1]}
+        ipc=AsyncMock(side_effect=[good,good,menu,good,good,{"status":"FAIL","action":b,"error":"TEST_FAILED"},good])
+        receipts=[]
+        report=asyncio.run(execute([a,b,c],ipc,lambda:(1,2),lambda v:receipts.append({k:r["status"] for k,r in v.items()})))
+        self.assertEqual([report[k]["status"] for k in (a,b,c)],["PASS","FAIL","BLOCKED"])
+        self.assertIn("RUNNING",receipts[2].values())
+        self.assertEqual(sum(call.args==(b,) for call in ipc.call_args_list),1)
+    def test_no_public_publish_or_arbitrary_action(self):
+        with self.assertRaisesRegex(ValueError,"ACTION_SCOPE_INVALID"):
+            asyncio.run(execute(["room_public_post_smoke"],AsyncMock(),lambda:(1,2),lambda _:None))
+
+if __name__=="__main__":
+    unittest.main()

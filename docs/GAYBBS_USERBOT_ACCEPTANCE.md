@@ -19,3 +19,6 @@
 | 不具合報告 | bug_report_delivery_smoke | 既存専用受入経路。最新実行未確認 |
 | 公開掲示板 | topic_entry_audit, profile_topics_by_id | 現物・ボタンtransportの読取。全公開入口クリック・通常投稿/閲覧リンク網羅は残る |
 | 端末描画 | 手動端末受入 | MTProtoはiOS/Android/PCの描画そのものを保証しない |
+
+## 一括実行・証拠の所有
+既存Userbotの固定actionだけを `scripts/userbot_gaybbs_acceptance.py` で順次実行する。指定Source・実稼働Bundle SHA、同一アカウント、認証、サービスのactive/enabled/linger・セッションのメタデータを確認し、各試験の必須実行stepが不足ならFAIL。各actionの開始と終端を既存Project内のprivate `deploy/state/gaybbs-userbot-acceptance` に保存。認証情報・アカウントID・生メッセージは保存しない。途中失敗の自動再実行や次の書込み試験への進行を禁止。個別caseで失敗解消後に再実行できる。全体試験は新規の公開投稿・承認・支払を含まないため、公開系の既存専用試験と端末実機試験は別受入。

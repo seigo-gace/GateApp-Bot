@@ -862,7 +862,7 @@ class GaybbsNavigationCoverageTests(unittest.TestCase):
             asyncio.run(flow.wait({4:fingerprint(m)},lambda _:True,4))
     def test_notice_dispatch_uses_existing_fixture_factories(self):
         from unittest.mock import AsyncMock
-        with patch("userbot_notice_rich_smoke.run",new=AsyncMock(return_value={"status":"PASS","steps":["fixture"]})) as runner:
+        with patch("userbot_gaybbs_navigation_smoke.assert_test_account",new=AsyncMock()), patch("userbot_notice_rich_smoke.run",new=AsyncMock(return_value={"status":"PASS","steps":["fixture"]})) as runner:
             result=asyncio.run(process_request(MockClient(),{"request_id":"notice-ci","action":"gaybbs_notice_private_smoke"}))
             self.assertEqual(result["action"],"gaybbs_notice_private_smoke")
             _,photo,video=runner.call_args.args
@@ -891,3 +891,18 @@ class GaybbsNavigationCoverageTests(unittest.TestCase):
         self.assertFalse(fixture_profile(msg))
         msg.buttons=[];msg.raw_text="プロフィール｜相手募集と共通入力\nタイトル：別のプロフィール"
         self.assertFalse(fixture_profile(msg))
+
+    def test_dedicated_account_guard_preserves_unregistered_or_different_account(self):
+        from userbot_gaybbs_navigation_smoke import assert_test_account
+        import os
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory)
+            with patch("userbot_session.SECRETS",root):
+                with self.assertRaisesRegex(RuntimeError,"TEST_ACCOUNT_NOT_REGISTERED"):
+                    asyncio.run(assert_test_account(MockClient()))
+                record=root/"bug_report_userbot_account.txt"
+                record.write_text("99999\n");os.chmod(record,0o600)
+                with self.assertRaisesRegex(RuntimeError,"TEST_ACCOUNT_MISMATCH"):
+                    asyncio.run(assert_test_account(MockClient()))
+                record.write_text("12345\n")
+                asyncio.run(assert_test_account(MockClient()))

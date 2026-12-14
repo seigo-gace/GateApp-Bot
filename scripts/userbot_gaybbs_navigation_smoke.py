@@ -5,6 +5,8 @@ A fresh, Bot-authored screen and real observed callback are required at each ste
 from __future__ import annotations
 import asyncio
 import re
+import os
+import stat
 from typing import Any
 from userbot_room_smoke import EXPECTED_MENU
 
@@ -20,6 +22,20 @@ TAG_CASES=frozenset("profile_tag_"+kind+"_"+str(cat)+"_"+str(page)
 CASES=frozenset(("help","search","profile","utilities","recruit","profile_fixture"))|TAG_CASES
 TEST_TITLE="E2E動作検証（未投稿）"
 TEST_PROFILE_TITLE="E2E専用プロフィール（非公開）"
+
+async def assert_test_account(client):
+    # Existing dedicated resident test-account record; never return its ID.
+    from userbot_session import SECRETS
+    record=SECRETS/"bug_report_userbot_account.txt"
+    if record.is_symlink() or not record.is_file():
+        raise RuntimeError("TEST_ACCOUNT_NOT_REGISTERED")
+    st=record.stat()
+    if st.st_uid!=os.getuid() or stat.S_IMODE(st.st_mode)!=0o600 or st.st_size>32:
+        raise RuntimeError("TEST_ACCOUNT_RECORD_INVALID")
+    identity=record.read_text(encoding="ascii").strip()
+    me=await client.get_me()
+    if not re.fullmatch(r"[1-9][0-9]{0,18}",identity) or me is None or getattr(me,"bot",False) or str(me.id)!=identity:
+        raise RuntimeError("TEST_ACCOUNT_MISMATCH")
 
 def rows(m):
     # Telegram may expose native copy/URL controls only in raw reply_markup.
@@ -245,6 +261,7 @@ async def recruit_case(f):
         await f.input(payload,lambda m:editor(m) and TEST_TITLE in body(m),"recruit_input")
     elif TEST_TITLE not in body(f.screen):
         raise RuntimeError("NONFIXTURE_DRAFT_PRESERVED")
+    else:f.steps.append("recruit_fixture_resumed")
     def preview(m):return editor(m) and TEST_TITLE in body(m)
     for key in ("position","purpose","place","like","love"):
         p=rb"recruit:panel:[1-9][0-9]*:"+key.encode()
@@ -290,6 +307,7 @@ async def profile_fixture_case(f):
             raise RuntimeError("NONFIXTURE_PROFILE_PRESERVED")
         # Only a blank editor is populated; never overwrite a saved profile.
         await f.input(TEST_PROFILE_TITLE+"\nE2Eテスト\n170 70 30\n非公開の自動検証",fixture_profile,"profile_fixture_input")
+    else:f.steps.append("profile_fixture_resumed")
     p=rb"pc:[1-9][0-9]*:open:position"
     candidates=[b for row in f.screen.buttons for b in row if
                 isinstance(getattr(b,"data",None),bytes) and re.fullmatch(p,b.data)]
@@ -346,6 +364,7 @@ async def run(client:Any,case="search"):
     if case not in CASES:return {"status":"FAIL","error":"GAYBBS_CASE_NOT_ALLOWED","steps":[]}
     f=None
     try:
+        await assert_test_account(client)
         bot=await client.get_entity("GayBBS_bot")
         if not getattr(bot,"bot",False) or str(getattr(bot,"username","")).lower()!="gaybbs_bot":
             raise RuntimeError("TARGET_NOT_BOT")
@@ -357,6 +376,11 @@ async def run(client:Any,case="search"):
             await {"help":help_case,"search":search_case,"profile":profile_case,"utilities":utilities_case,
                    "recruit":recruit_case,"profile_fixture":profile_fixture_case}[case](f)
         return {"status":"PASS","case":case,"steps":f.steps,"no_public_post":True}
-    except Exception:
+    except Exception as exc:
+        safe={"OBSERVED_CALLBACK_MISSING_OR_AMBIGUOUS","DUPLICATE_FRESH_SCREEN","PREVIOUS_SCREEN_NOT_REMOVED",
+              "FRESH_SCREEN_MISSING","NEW_INPUT_NOT_DELETED","TEST_ACCOUNT_NOT_REGISTERED","TEST_ACCOUNT_RECORD_INVALID",
+              "TEST_ACCOUNT_MISMATCH","NONFIXTURE_DRAFT_PRESERVED","NONFIXTURE_PROFILE_PRESERVED",
+              "TAG_PAGE_COUNT_MISMATCH","TAG_RESTORE_MISMATCH","POSITION_COUNT_MISMATCH"}
         return {"status":"FAIL","case":case,"steps":f.steps if f else [],
-                "error":"GAYBBS_"+case.upper()+"_"+(f.stage.upper() if f else "TARGET")}
+                "error":"GAYBBS_"+case.upper()+"_"+(f.stage.upper() if f else "TARGET"),
+                "reason":str(exc) if str(exc) in safe else "UNCLASSIFIED"}
