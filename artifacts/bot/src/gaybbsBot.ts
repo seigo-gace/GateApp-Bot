@@ -1,5 +1,6 @@
 /** Dedicated @GayBBS_bot user-facing runtime. NOT the existing admin/Gate bot. */
 import https from "node:https";
+import {installGaybbsErrorArchive} from "./services/gaybbsErrorArchive.js";
 import { BOT_TOKEN } from "./config/env.js";
 import {installPollingTransport} from "./services/telegramPollingTransport.js";
 import {ActorQueue,boundTelegramCalls,gaybbsErrorDiagnostic} from "./services/runtimeReliability.js";
@@ -58,6 +59,7 @@ import { DM_POSTING_MENU_SCREEN_TEXT } from "./services/dmPostingMenuRestore.js"
 import { currentMenuOrigin } from "./services/menuOriginRepository.js";
 import { activateTopicDmEntry, currentTopicDmEntry } from "./services/topicDmEntry.js";
 
+const errorArchive=installGaybbsErrorArchive(process.env.GAYBBS_ERROR_ARCHIVE_DIR);
 async function main():Promise<void>{
  if(!process.env.DATABASE_URL)throw new Error("DATABASE_URL_REQUIRED");
  const bot=new Telegraf(BOT_TOKEN,{
@@ -408,6 +410,7 @@ async function main():Promise<void>{
    stopReports=startBugReportDeliveryWorker(bot.telegram);
    stopSpoiler=startSpoilerNoticeCleanup(bot.telegram);
    monitor=setInterval(()=>{
+    errorArchive.heartbeat();
     const health=pollingHealth();
     if(Date.now()-health.lastSuccess<180000||Date.now()<health.retryUntil)return;
     console.warn("GAYBBS_POLLING_STALLED elapsed_ms="+(Date.now()-health.lastSuccess)+" active_updates="+settling.size);
@@ -430,6 +433,6 @@ async function main():Promise<void>{
  if(recovery)process.exitCode=1;
 }
 main().catch(error=>{
- console.error("GAYBBS_STARTUP_FAILED",error instanceof Error?error.name:"unknown");
+ console.error("GAYBBS_STARTUP_FAILED",gaybbsErrorDiagnostic(error));
  process.exitCode=1;
 });

@@ -2,6 +2,7 @@
  * Default is disabled; no external Telegram effects before release admission.
  */
 import type {Telegram} from "telegraf";
+import {gaybbsErrorDiagnostic} from "./runtimeReliability.js";
 import {projectNextRoomEvent} from "./announcementRoomEvents.js";
 import {deliverNextAnnouncementNotification} from "./announcementNotifications.js";
 import {purgeDisposableAnnouncements,purgeAbandonedDrafts} from "./announcementPurge.js";
@@ -62,7 +63,7 @@ export function startGayBbsWorkers(telegram:Telegram):()=>Promise<void>{
    const task=Promise.resolve().then(()=>w.run()).then(()=>undefined).catch(error=>{
     // Do not print raw Telegram/DB exceptions, secrets or user payload.
     console.error("GAYBBS_WORKER_CHECK_FAILED",w.name,
-      error instanceof Error?error.name:"unknown");
+      gaybbsErrorDiagnostic(error));
    }).finally(()=>{if(w.warned)console.log("GAYBBS_WORKER_SETTLED",w.name);w.busy=false;w.since=undefined;w.warned=false;running.delete(task);});
    running.add(task);
   }

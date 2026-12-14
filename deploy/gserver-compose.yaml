@@ -49,6 +49,7 @@ services:
       GAYBBS_USERBOT_REPORT_CHAT_ID_FILE: /run/secrets/bug_report_recipient
       GAYBBS_USERBOT_ACCOUNT_CHAT_ID_FILE: /run/secrets/bug_report_userbot_account
       PROFILE_PR_STORAGE_DIR: /app/profile-pr
+      GAYBBS_ERROR_ARCHIVE_DIR: /app/runtime-errors
       TUMBLR_BRIDGE_KEY_FILE: /run/secrets/tumblr_bridge_key
       GAYBBS_PUBLIC_MENU_RELEASE: enabled
       GAYBBS_TOPIC_BOARD_RELEASE: enabled
@@ -65,6 +66,7 @@ services:
       - bug_report_userbot_account
     volumes:
       - ${HOME}/.local/share/tgtumbler/profile-pr:/app/profile-pr
+      - ${HOME}/.local/share/tgtumbler/runtime-errors:/app/runtime-errors
     restart: unless-stopped
     read_only: true
     tmpfs:
