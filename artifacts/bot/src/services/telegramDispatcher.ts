@@ -203,6 +203,24 @@ export function createTelegramDispatcher(telegram:Telegram){
      throw Error("MPB_EDIT_KEYBOARD_RECEIPT_MISMATCH");
    }catch(error){if(!telegramEditAlreadyMatches(error))throw error;}
   },
+  /** Telegram Bot API editMessageMedia can replace an existing photo/video,
+   * or turn a text anchor into media. It cannot remove a caption anchor's
+   * media or replace a native sticker. No send/delete fallback is permitted. */
+  async reviseMedia(t:TransportTarget,messageId:number,media:{kind:"photo"|"video";fileId:string;fileUniqueId:string},message:TransportMessage):Promise<void>{
+   assertTarget(t);
+   if(!Number.isSafeInteger(messageId)||messageId<=0||!media.fileId||!media.fileUniqueId||message.text.length>1024)
+    throw Error("MPB_MEDIA_EDIT_INVALID");
+   const keyboard=markup(message.buttons)??{reply_markup:{inline_keyboard:[]}};
+   const ack=await telegram.editMessageMedia(t.chatId,messageId,undefined,
+    {type:media.kind,media:media.fileId,caption:message.text,...(message.parseMode?{parse_mode:message.parseMode}:{})},keyboard);
+   assertOriginalEditReceipt(ack,t.chatId,messageId);
+   const result=ack as {photo?:{file_unique_id:string}[];video?:{file_unique_id:string};caption?:string;reply_markup?:{inline_keyboard?:unknown}};
+   const exactMedia=media.kind==="photo"?result.photo?.some(x=>x.file_unique_id===media.fileUniqueId):result.video?.file_unique_id===media.fileUniqueId;
+   if(!exactMedia)throw Error("MPB_EDIT_MEDIA_RECEIPT_MISMATCH");
+   if(message.expectedPlainText!==undefined&&(result.caption??"")!==message.expectedPlainText)throw Error("MPB_EDIT_CAPTION_RECEIPT_MISMATCH");
+   if(!sameTransportButtons(result.reply_markup?.inline_keyboard??[],keyboard.reply_markup.inline_keyboard))
+    throw Error("MPB_EDIT_KEYBOARD_RECEIPT_MISMATCH");
+  },
   async cancel(t:TransportTarget,messageId:number):Promise<void>{
    assertTarget(t);
    if(!Number.isSafeInteger(messageId)||messageId<=0)throw new Error("MPB_MESSAGE_ID_INVALID");

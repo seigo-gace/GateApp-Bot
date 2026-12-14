@@ -768,7 +768,7 @@ function noticeTextInputGuide(data:Record<string,unknown>):string{
   case "deadline":return "受付終了日時（YYYY/MM/DD HH:mm）または「なし」を入力してください。";
   case "link":return (link?"現在のボタン："+link.text+"\n現在のURL："+link.url+"\n\n":"")+
    "画面下の通常のメッセージ入力欄に、次の2行を改行して入力し、1通で送信してください。\n1行目：ボタン名\n2行目：HTTPS URL\n例：詳しく見る\nhttps://example.com\n登録後はプレビューでボタンをタップして確認できます。「なし」で解除できます。";
-  case "media":return "画像・動画・ステッカーを送信してください（合計最大5件）。「なし」で解除できます。";
+  case "media":return data.noticeEditSourceId?"公開済み素材の置換：［なし］で編集用素材を空にし、元と同じ件数の写真・動画を登録します。素材なしの短い投稿には写真・動画1件を追加できます。ステッカーの置換や元投稿の形式・件数を変える操作は非対応です。［変更を反映］までは公開内容は変わりません。":"画像・動画・ステッカーを送信してください（合計最大5件）。「なし」で解除できます。";
   default:return "画面下の通常のメッセージ入力欄に、次の形式で入力して1通で送信してください。\n1行目：タイトル\n2行目：説明\n\n例：イベントのお知らせ\n詳しい内容はこちらです。\n画像・動画・ステッカーもこの画面で送信できます。素材があれば文章は省略できます。";
  }
 }
@@ -1412,7 +1412,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
    await showPublishedNoticeOwner(ctx.telegram,owner,Number(d.data.noticeEditSourceId),screen.message_id);
   }catch(e){
    const code=e instanceof Error?e.message:"";
-   await ctx.answerCbQuery(code==="NOTICE_EDIT_MEDIA_CHANGE_UNSUPPORTED"||code==="NOTICE_EDIT_ANCHOR_CHANGE_UNSUPPORTED"?"既存素材や投稿形式を変える編集は未対応です。元投稿は変更していません。":"変更結果を確認できません。重複投稿は行いません。",{show_alert:true});
+   await ctx.answerCbQuery(code==="NOTICE_EDIT_MEDIA_CHANGE_UNSUPPORTED"||code==="NOTICE_EDIT_ANCHOR_CHANGE_UNSUPPORTED"?"この素材の件数・形式変更は元投稿を保ったまま実行できません。元投稿は変更していません。":"変更結果を確認できません。重複投稿は行いません。",{show_alert:true});
   }
  });
  bot.action(/^post:announce:(title|body|date|deadline|link|media|joinmenu|join|destination|topics|back|publish|save|cancel):(\d+)(?::(public|approved_only|none))?$/,async ctx=>{

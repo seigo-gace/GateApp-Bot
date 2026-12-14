@@ -57,7 +57,6 @@ async function existingEntry(owner:number,id:number,rows:unknown):Promise<string
  if(r.rows.length!==1)throw Error("NOTICE_EDIT_ENTRY_UNVERIFIED");
  return "https://t.me/GayBBS_bot?start="+token;
 }
-function mediaIdentity(data:NoticeDraft){return JSON.stringify(noticeMedia(data).map(m=>[m.kind,m.fileId]));}
 export async function applyPublishedNoticeEdit(telegram:Telegram,owner:number,id:number,expected:number,data:NoticeDraft){
  const p=await loadPublishedNotice(owner,id);
  if(p.revision!==expected)throw Error("NOTICE_EDIT_STALE");
@@ -65,11 +64,23 @@ export async function applyPublishedNoticeEdit(telegram:Telegram,owner:number,id
  validateNotice(data,owner);
  const text=noticeCard(data,owner),oldText=String(p.row.rendered_text);
  if(text.length>4096)throw Error("NOTICE_EDIT_TEXT_LIMIT");
- // Media topology is not silently rebuilt: never remove or re-send an existing
- // attachment in a text/metadata edit. Dedicated media mutation is separate.
- if(mediaIdentity(data)!==mediaIdentity(p.data))throw Error("NOTICE_EDIT_MEDIA_CHANGE_UNSUPPORTED");
- const anchor=publicationAnchorKind(oldText,noticeMedia(p.data));
- if(anchor!==publicationAnchorKind(text,noticeMedia(data)))throw Error("NOTICE_EDIT_ANCHOR_CHANGE_UNSUPPORTED");
+ // Preserve every confirmed message ID. Bot API supports photo/video
+ // replacement and text -> media, but not removing a caption's media or
+ // editing native stickers. Unsupported topology changes never send/delete.
+ const oldMedia=noticeMedia(p.data),newMedia=noticeMedia(data);
+ const anchor=publicationAnchorKind(oldText,oldMedia),nextAnchor=publicationAnchorKind(text,newMedia);
+ const addToText=anchor==="text"&&oldMedia.length===0&&nextAnchor==="caption"&&newMedia.length===1;
+ if(!addToText&&oldMedia.length!==newMedia.length)throw Error("NOTICE_EDIT_MEDIA_CHANGE_UNSUPPORTED");
+ if(!addToText&&anchor!==nextAnchor)throw Error("NOTICE_EDIT_ANCHOR_CHANGE_UNSUPPORTED");
+ const mediaEdits:{index:number;messageId:number;kind:"photo"|"video";fileId:string;fileUniqueId:string}[]=[];
+ for(const [index,m] of newMedia.entries()){
+  const previous=oldMedia[index];
+  if(previous?.kind===m.kind&&previous.fileId===m.fileId)continue;
+  if(m.kind==="sticker"||previous?.kind==="sticker")throw Error("NOTICE_EDIT_MEDIA_CHANGE_UNSUPPORTED");
+  const messageId=p.ids[addToText||anchor==="caption"?0:index+1];
+  if(!messageId)throw Error("NOTICE_EDIT_RECEIPT_STALE");
+  mediaEdits.push({index,messageId,kind:m.kind,fileId:m.fileId,fileUniqueId:""});
+ }
  await assertFeatureReleased("announcement");
  const entry=await existingEntry(owner,id,p.row.inline_buttons);
  const join=noticeJoin(data),oldJoin=noticeJoin(p.data);
@@ -80,6 +91,12 @@ export async function applyPublishedNoticeEdit(telegram:Telegram,owner:number,id
  const link=noticeUrlButton(data);if(link)actions.push(link);
  const buttons=adaptiveChoiceRows(actions).map(row=>row.map(publicNavigationButton));
  const oldButtons=(p.row.inline_buttons as TransportButton[][]).map(row=>row.map(publicNavigationButton));
+ // All desired files are resolved before the first public effect.
+ for(const change of mediaEdits){
+  const file=await telegram.getFile(change.fileId);
+  if(typeof file.file_unique_id!=="string"||!file.file_unique_id)throw Error("NOTICE_EDIT_MEDIA_FILE_UNVERIFIED");
+  change.fileUniqueId=file.file_unique_id;
+ }
  const claim=await pool.query("UPDATE announcement_posts SET status='publishing',updated_at=NOW() WHERE announcement_id=$1 AND owner_user_id=$2 AND revision=$3 AND status='published' RETURNING announcement_id",[id,owner,expected]);
  if(claim.rows.length!==1)throw Error("NOTICE_EDIT_CONFLICT");
  let attempted=false;
@@ -87,10 +104,19 @@ export async function applyPublishedNoticeEdit(telegram:Telegram,owner:number,id
   // The published receipt and source are checked again after the source claim.
   const check=await pool.query("SELECT 1 FROM posting_deliveries WHERE delivery_id=$1 AND owner_user_id=$2 AND status='sent' AND telegram_message_id=$3",[p.row.delivery_id,owner,p.ids[0]]);
   if(check.rows.length!==1)throw Error("NOTICE_EDIT_RECEIPT_STALE");
-  if(text!==oldText||!sameTransportButtons(oldButtons,buttons)){
+  const transport=createTelegramDispatcher(telegram),target={chatId:p.topic.chatId,threadId:p.topic.threadId};
+  const message={text,parseMode:"HTML" as const,buttons,expectedPlainText:noticeCard(data,owner,false)};
+  const anchorEdit=mediaEdits.find(change=>change.messageId===p.ids[0]);
+  // Auxiliary album slots retain their exact IDs and captionless layout.
+  for(const change of mediaEdits.filter(change=>change.messageId!==p.ids[0])){
    attempted=true;
-   const transport=createTelegramDispatcher(telegram),target={chatId:p.topic.chatId,threadId:p.topic.threadId};
-   const message={text,parseMode:"HTML" as const,buttons,expectedPlainText:noticeCard(data,owner,false)};
+   await transport.reviseMedia(target,change.messageId,change,{text:"",expectedPlainText:"",buttons:[]});
+  }
+  if(anchorEdit){
+   attempted=true;
+   await transport.reviseMedia(target,anchorEdit.messageId,anchorEdit,message);
+  }else if(text!==oldText||!sameTransportButtons(oldButtons,buttons)){
+   attempted=true;
    if(anchor==="caption")await transport.reviseCaption(target,p.ids[0]!,message);
    else await transport.revise(target,p.ids[0]!,message);
   }

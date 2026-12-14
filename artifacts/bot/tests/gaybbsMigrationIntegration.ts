@@ -1073,6 +1073,38 @@ try{
  assert.equal(await currentDmTextOwner(dmOwner),"announcement");
  console.log("GAYBBS_DB_NOTICE_DM_OWNER_ISOLATION=PASS");
  console.log("GAYBBS_DB_NOTICE_EDIT_CALLBACK_BACK_CANCEL_APPLY=PASS");
+ // Use a confirmed standalone text receipt to test supported conversion and
+ // replacement through the actual edit service. Never send a new message.
+ const mediaOwner=publicationOwner+11;
+ const newMediaSource=await createAnnouncement(mediaOwner,1,"announcement","CI media edit",undefined,[],[],undefined,{conditions:{title:"CI media edit",body:"",participation:"none",media:[]}});
+ const mediaSourceId=Number(newMediaSource.sourceId);
+ const mediaLink=await makeNoticeApplicationLink(mediaOwner,mediaSourceId);
+ await pool.query("INSERT INTO posting_deliveries(source_type,source_id,owner_user_id,source_revision,posting_topic_id,operation_key,status,telegram_message_id,telegram_message_ids,rendered_text,inline_buttons) VALUES('announcement',$1,$2,1,$3,'ci-notice-media-edit','sent',94000,'[94000]'::jsonb,$4,$5::jsonb)",
+ [String(mediaSourceId),mediaOwner,publicationTopic,"📢 告知\nCI media edit",JSON.stringify([[{text:"✉️ 質問する",url:mediaLink}]])]);
+ await markPostSourcePublished(mediaOwner,"announcement",String(mediaSourceId));
+ let mediaCalls=0;
+ const mediaTelegram={
+  getFile:async(fileId:string)=>({file_unique_id:"unique-"+fileId}),
+  editMessageMedia:async(chat:number,msg:number,_inline:unknown,media:any,extra:any)=>{
+   assert.equal(chat,-1002373696859);assert.equal(msg,94000);mediaCalls++;
+   return {chat:{id:chat},message_id:msg,caption:media.caption,
+    ...(media.type==="photo"?{photo:[{file_unique_id:"unique-"+media.media}]}:{video:{file_unique_id:"unique-"+media.media}}),
+    reply_markup:extra.reply_markup};
+  },
+  sendMessage:async()=>{throw Error("NOTICE_MEDIA_EDIT_MUST_NOT_SEND");},
+  deleteMessage:async()=>{throw Error("NOTICE_MEDIA_EDIT_MUST_NOT_DELETE");}
+ } as unknown as Telegram;
+ let mediaCurrent=await loadPublishedNotice(mediaOwner,mediaSourceId);
+ await applyPublishedNoticeEdit(mediaTelegram,mediaOwner,mediaSourceId,mediaCurrent.revision,{...mediaCurrent.data,media:[{kind:"photo",fileId:"photo-new"}]});
+ mediaCurrent=await loadPublishedNotice(mediaOwner,mediaSourceId);
+ assert.deepEqual(mediaCurrent.ids,[94000]);assert.deepEqual(mediaCurrent.data.media,[{kind:"photo",fileId:"photo-new"}]);
+ await applyPublishedNoticeEdit(mediaTelegram,mediaOwner,mediaSourceId,mediaCurrent.revision,{...mediaCurrent.data,media:[{kind:"video",fileId:"video-new"}]});
+ mediaCurrent=await loadPublishedNotice(mediaOwner,mediaSourceId);
+ assert.deepEqual(mediaCurrent.ids,[94000]);assert.deepEqual(mediaCurrent.data.media,[{kind:"video",fileId:"video-new"}]);
+ assert.equal(mediaCalls,2);
+ await assert.rejects(applyPublishedNoticeEdit(mediaTelegram,mediaOwner,mediaSourceId,mediaCurrent.revision,{...mediaCurrent.data,media:[]}),/NOTICE_EDIT_MEDIA_CHANGE_UNSUPPORTED/);
+ assert.equal(mediaCalls,2);
+ console.log("GAYBBS_DB_NOTICE_MEDIA_REPLACE_SAME_ID=PASS");
  console.log("GAYBBS_DB_NOTICE_EDIT_SAME_ORIGINAL_RECEIPT=PASS");
  }
  console.log("GAYBBS_DB_NOTICE_REAL_CALLBACK_REPEAT_PUBLICATION=PASS");
