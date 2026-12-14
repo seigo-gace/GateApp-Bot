@@ -25,7 +25,7 @@ export function approvedCampaignEntities(text:string):CampaignBoldEntity[]|undef
     (e.offset+e.length!==text.length&&text[e.offset+e.length]!=="\n")))return undefined;
  return found;
 }
-export type TransportMessage={text:string;entities?:CampaignBoldEntity[];parseMode?:"HTML"|"MarkdownV2";media?:readonly {kind:"photo"|"video"|"sticker";fileId:string}[];buttons?:readonly (readonly TransportButton[])[]};
+export type TransportMessage={text:string;expectedPlainText?:string;entities?:CampaignBoldEntity[];parseMode?:"HTML"|"MarkdownV2";media?:readonly {kind:"photo"|"video"|"sticker";fileId:string}[];buttons?:readonly (readonly TransportButton[])[]};
 /** Same anchor selection for sending and later editing a confirmed receipt. */
 export function publicationAnchorKind(text:string,media:readonly {kind:string}[]):"caption"|"text"{
  return media.length===1&&(media[0]!.kind==="photo"||media[0]!.kind==="video")&&text.length<=1024?"caption":"text";
@@ -167,6 +167,8 @@ export function createTelegramDispatcher(telegram:Telegram){
     assertOriginalEditReceipt(ack,t.chatId,messageId);
     if(verifyPlainText&&(message.parseMode||typeof ack!=="object"||!("text" in ack)||ack.text!==message.text))
      throw Error("MPB_EDIT_TEXT_RECEIPT_MISMATCH");
+    if(message.expectedPlainText!==undefined&&(typeof ack!=="object"||!("text" in ack)||ack.text!==message.expectedPlainText))
+     throw Error("MPB_EDIT_TEXT_RECEIPT_MISMATCH");
     if(message.entities){
      const returned=(ack as {entities?:Array<{type:string;offset:number;length:number}>}).entities??[];
      const bold=returned.filter(e=>e.type==="bold").map(e=>[e.offset,e.length]);
@@ -195,6 +197,8 @@ export function createTelegramDispatcher(telegram:Telegram){
     const ack=await telegram.editMessageCaption(t.chatId,messageId,undefined,message.text,{
      ...(message.parseMode?{parse_mode:message.parseMode}:{}),...keyboard});
     assertOriginalEditReceipt(ack,t.chatId,messageId);
+    if(message.expectedPlainText!==undefined&&(typeof ack!=="object"||!("caption" in ack)||ack.caption!==message.expectedPlainText))
+     throw Error("MPB_EDIT_CAPTION_RECEIPT_MISMATCH");
     if(keyboard&&!sameTransportButtons((ack as {reply_markup?:{inline_keyboard?:unknown}}).reply_markup?.inline_keyboard??[],keyboard.reply_markup.inline_keyboard))
      throw Error("MPB_EDIT_KEYBOARD_RECEIPT_MISMATCH");
    }catch(error){if(!telegramEditAlreadyMatches(error))throw error;}

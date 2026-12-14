@@ -957,7 +957,7 @@ try{
  const noticeEditTelegram={
   editMessageText:async(chat:number,msg:number,_inline:unknown,body:string,extra:any)=>{
    assert.equal(chat,-1002373696859);assert.equal(msg,90001);assert.match(body,/CI notice edited/);noticeEditCalls++;
-   return {chat:{id:chat},message_id:msg,reply_markup:extra.reply_markup};
+   return {chat:{id:chat},message_id:msg,text:body,reply_markup:extra.reply_markup};
   },sendMessage:async()=>{throw Error("NOTICE_EDIT_MUST_NOT_SEND");},deleteMessage:async()=>{throw Error("NOTICE_EDIT_MUST_NOT_DELETE");}
  } as unknown as Telegram;
  await assert.rejects(loadPublishedNotice(publicationOwner+1,editNoticeId),/NOTICE_EDIT_RECEIPT_UNVERIFIED/);
@@ -971,6 +971,64 @@ try{
  assert.equal(afterNotice.data.text,"CI notice edited\nchanged");assert.equal(afterNotice.row.accept_applications,false);
  assert.deepEqual(afterNotice.data.media,originalNotice.data.media);
  assert.equal((await pool.query("SELECT count(*)::int AS n FROM posting_deliveries WHERE source_type='announcement' AND source_id=$1",[String(editNoticeId)])).rows[0].n,1);
+ // Real registered DM handlers with isolated DB and captured Telegram transport.
+ const secondNoticeId=Number(publications[1]),screenId=102;
+ const privateRows:any[]=[];
+ let actualEdit=0;
+ const telegramForEdit={
+  async callApi(method:string,args:any){assert.equal(method,"editMessageText");assert.equal(args.chat_id,publicationOwner);assert.equal(args.message_id,screenId);privateRows.push(args.reply_markup.inline_keyboard);return {message_id:screenId};},
+  async editMessageText(chat:number,msg:number,_inline:unknown,body:string,extra:any){
+   if(chat===publicationOwner){assert.equal(msg,screenId);privateRows.push(extra.reply_markup.inline_keyboard);return {message_id:msg};}
+   assert.equal(chat,-1002373696859);assert.equal(msg,90002);assert.match(body,/CI edited through callback/);actualEdit++;
+   return {chat:{id:chat},message_id:msg,text:body,reply_markup:extra.reply_markup};
+  },
+  async sendMessage(){throw Error("NOTICE_CALLBACK_NO_SEND");},
+  async deleteMessage(){throw Error("NOTICE_CALLBACK_NO_DELETE");}
+ };
+ async function invokeNotice(data:string,id=screenId){
+  const handler=callbacks.find(x=>x.pattern.test(data));assert.ok(handler,data);
+  const answers:unknown[]=[];
+  await handler.handler({from:{id:publicationOwner},chat:{id:publicationOwner,type:"private"},match:handler.pattern.exec(data),
+   callbackQuery:{data,message:{message_id:id,chat:{id:publicationOwner,type:"private"}}},telegram:telegramForEdit,
+   answerCbQuery:async(...v:unknown[])=>{answers.push(v);},reply:async()=>{throw Error("NOTICE_UNEXPECTED_REPLY");}});
+  return answers;
+ }
+ const privateDraft=await beginDraft(publicationOwner,"announcement","saved",{kind:"announcement",text:"unrelated saved fixture"});
+ await invokeNotice("notice:owner:edit:"+secondNoticeId);
+ assert.deepEqual(await getDraft(publicationOwner,"announcement"),privateDraft);
+ await pool.query("DELETE FROM public_post_drafts WHERE owner_user_id=$1 AND module='announcement'",[publicationOwner]);
+ await invokeNotice("notice:owner:edit:"+secondNoticeId);
+ let editDraft=(await getDraft(publicationOwner,"announcement"))!;
+ assert.equal(editDraft.data.noticeEditSourceId,secondNoticeId);
+ assert.deepEqual(privateRows.at(-1).map((r:any)=>r.map((x:any)=>x.text)),[["変更を反映","キャンセル"]]);
+ await invokeNotice("post:announce:title:"+editDraft.revision);
+ editDraft=(await getDraft(publicationOwner,"announcement"))!;
+ assert.equal(editDraft.step,"awaiting_text");
+ await invokeNotice("post:announce:back:"+editDraft.revision);
+ editDraft=(await getDraft(publicationOwner,"announcement"))!;
+ assert.equal(editDraft.step,"preview");
+ assert.deepEqual(privateRows.at(-1).map((r:any)=>r.map((x:any)=>x.text)),[["変更を反映","キャンセル"]]);
+ await invokeNotice("post:announce:publish:"+editDraft.revision);
+ assert.equal(actualEdit,0);assert.equal((await getDraft(publicationOwner,"announcement"))!.revision,editDraft.revision);
+ await invokeNotice("post:announce:cancel:"+editDraft.revision,999);
+ assert.equal((await getDraft(publicationOwner,"announcement"))!.revision,editDraft.revision);
+ await invokeNotice("post:announce:cancel:"+editDraft.revision);
+ assert.equal((await getDraft(publicationOwner,"announcement"))!.step,"cancelled");
+ assert.ok(privateRows.at(-1).flat().some((x:any)=>x.text==="✏️ 編集"));
+ await invokeNotice("notice:owner:edit:"+secondNoticeId);
+ editDraft=(await getDraft(publicationOwner,"announcement"))!;
+ // The existing title receiver uses updateDraft after actual text input.
+ const prepared=await pool.query("UPDATE public_post_drafts SET data=jsonb_set(data,'{title}',to_jsonb($2::text),true) WHERE owner_user_id=$1 AND module='announcement' RETURNING revision",[publicationOwner,"CI edited through callback"]);
+ assert.equal(Number(prepared.rows[0].revision),editDraft.revision);
+ await invokeNotice("notice:owner:apply:"+editDraft.revision,999);
+ assert.equal(actualEdit,0);
+ await invokeNotice("notice:owner:apply:"+editDraft.revision);
+ assert.equal(actualEdit,1);assert.equal(await getDraft(publicationOwner,"announcement"),null);
+ await invokeNotice("notice:owner:apply:"+editDraft.revision);
+ assert.equal(actualEdit,1);
+ assert.deepEqual((await loadPublishedNotice(publicationOwner,secondNoticeId)).ids,[90002,91002]);
+ assert.ok(privateRows.at(-1).flat().some((x:any)=>x.text==="✏️ 編集"));
+ console.log("GAYBBS_DB_NOTICE_EDIT_CALLBACK_BACK_CANCEL_APPLY=PASS");
  console.log("GAYBBS_DB_NOTICE_EDIT_SAME_ORIGINAL_RECEIPT=PASS");
  console.log("GAYBBS_DB_NOTICE_REAL_CALLBACK_REPEAT_PUBLICATION=PASS");
  console.log("GAYBBS_DB_NOTICE_ENTRY_OWNER_AND_KIND=PASS");

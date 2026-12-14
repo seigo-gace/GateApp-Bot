@@ -6,7 +6,7 @@ import {pool} from "../db/index.js";
 import {getVerifiedTopic} from "./postingDelivery.js";
 import {assertFeatureReleased} from "./publishService.js";
 import {noticeDeletionIds} from "./noticePublishedDeletion.js";
-import {noticeCard,noticeText,noticeJoin,noticeMedia,noticeUrlButton,validateNotice,type NoticeDraft} from "./noticeEditor.js";
+import {noticeCard,noticeParts,noticeText,noticeJoin,noticeMedia,noticeUrlButton,validateNotice,type NoticeDraft} from "./noticeEditor.js";
 import {createTelegramDispatcher,publicationAnchorKind,sameTransportButtons,type TransportButton} from "./telegramDispatcher.js";
 import {publicNavigationButton,startlessPayload} from "./startlessNavigation.js";
 import {applicationTokenHash} from "./applicationLinks.js";
@@ -28,7 +28,9 @@ export async function loadPublishedNotice(owner:number,id:number){
  const topic=await getVerifiedTopic(Number(r.posting_topic_id),"announcement");
  if(topic.chatId!==Number(r.chat_id)||topic.threadId!==Number(r.message_thread_id))
   throw Error("NOTICE_EDIT_TOPIC_CHANGED");
- const data:NoticeDraft={kind:r.kind,text:r.text,participation:r.conditions.participation,
+ const data:NoticeDraft={kind:r.kind,text:r.text,
+  ...(typeof r.conditions.title==="string"&&typeof r.conditions.body==="string"?{title:r.conditions.title,body:r.conditions.body}:{}),
+  participation:r.conditions.participation,
   media:r.conditions.media,linkLabel:r.conditions.linkLabel??null,linkUrl:r.conditions.linkUrl??null,
   eventAt:r.event_at?new Date(r.event_at).toISOString():null,deadlineAt:r.deadline_at?new Date(r.deadline_at).toISOString():null,
   topicId:topic.id,destinationLabel:BOARD_TITLES[topic.board]+" / "+topic.title};
@@ -88,14 +90,14 @@ export async function applyPublishedNoticeEdit(telegram:Telegram,owner:number,id
   if(text!==oldText||!sameTransportButtons(oldButtons,buttons)){
    attempted=true;
    const transport=createTelegramDispatcher(telegram),target={chatId:p.topic.chatId,threadId:p.topic.threadId};
-   const message={text,parseMode:"HTML" as const,buttons};
+   const message={text,parseMode:"HTML" as const,buttons,expectedPlainText:noticeCard(data,owner,false)};
    if(anchor==="caption")await transport.reviseCaption(target,p.ids[0]!,message);
    else await transport.revise(target,p.ids[0]!,message);
   }
   const c=await pool.connect();
   try{
    await c.query("BEGIN");
-   const conditions={...p.row.conditions,participation:join,deadlineAt:data.deadlineAt??null,
+   const conditions={...p.row.conditions,...noticeParts(data),participation:join,deadlineAt:data.deadlineAt??null,
     linkLabel:data.linkLabel??null,linkUrl:data.linkUrl??null,media:noticeMedia(data)};
    const accept=join!=="none"&&(oldJoin==="none"||p.row.accept_applications===true);
    const done=await c.query("UPDATE announcement_posts SET text=$4,event_at=$5,deadline_at=$6,conditions=$7::jsonb,accept_applications=$8,revision=revision+1,status='published',updated_at=NOW() WHERE announcement_id=$1 AND owner_user_id=$2 AND revision=$3 AND status='publishing' RETURNING revision",

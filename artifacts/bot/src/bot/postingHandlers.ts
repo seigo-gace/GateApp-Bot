@@ -1513,6 +1513,8 @@ export function registerPostingHandlers(bot:Telegraf):void{
     await ctx.editMessageText("✅ 告知/予告を非公開保存しました。投稿メニューから再開できます。");
    }else if(op==="cancel"){
     if(d.data.noticeEditSourceId){
+     const message="message" in ctx.callbackQuery?ctx.callbackQuery.message:undefined;
+     if(message?.chat.id!==ctx.from.id||message?.message_id!==d.data.screenMessageId){await ctx.answerCbQuery("古い編集操作です。");return;}
      await updateDraft(ctx.from.id,"announcement",rev,"cancelled",{cancelled:true});
      await clearNoticeStickerPreviews(ctx.telegram,ctx.from.id,d.data);
      await ctx.answerCbQuery();await showPublishedNoticeOwner(ctx.telegram,ctx.from.id,Number(d.data.noticeEditSourceId),Number(d.data.screenMessageId)||undefined);return;
@@ -1534,7 +1536,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
   if(!privateDM(ctx))return;
   const rev=Number(ctx.match[1]),page=Number(ctx.match[2]);
   const d=await getDraft(ctx.from.id,"announcement");
-  if(!d||d.revision!==rev||d.step!=="preview"||d.data.kind==="recruitment"){
+  if(!d||d.revision!==rev||d.step!=="preview"||d.data.kind==="recruitment"||d.data.noticeEditSourceId){
    await ctx.answerCbQuery("古い操作です。");return;
   }
   const origin=await currentNoticeOrigin(ctx.from.id);
@@ -2319,6 +2321,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
     // The general notice uses its own validator (including media-only drafts).
     // Never let the legacy recruitment preview reject a valid notice selection.
     if(module==="announcement"&&(d.data.kind==="announcement"||d.data.kind==="preview")){
+     if(d.data.noticeEditSourceId)throw Error("NOTICE_EDIT_CANNOT_CHANGE_DESTINATION");
      validateNotice(d.data,ctx.from.id);
      const selected=await getVerifiedTopic(topicId,"announcement");
      const origin=await currentNoticeOrigin(ctx.from.id);
@@ -2502,7 +2505,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
      const purposeCodes=Array.isArray(draft.data.purposeCodes)?draft.data.purposeCodes as string[]:[];
      const placeCodes=Array.isArray(draft.data.placeCodes)?draft.data.placeCodes as string[]:[];
      const details=isNotice?{conditions:{
-      participation:noticeJoin(draft.data),
+      ...noticeParts(draft.data),participation:noticeJoin(draft.data),
       deadlineAt:draft.data.deadlineAt||null,
       linkLabel:draft.data.linkLabel||null,linkUrl:draft.data.linkUrl||null,
       media:noticeMedia(draft.data),
