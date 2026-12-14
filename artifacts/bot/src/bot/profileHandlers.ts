@@ -235,6 +235,7 @@ export function registerProfileHandlers(
   repo: ProfileRepo = profileRepo,
   activeDmOwner:typeof currentDmTextOwner=currentDmTextOwner,
   compactSectionExit?: (ctx:Context,draft:ProfileDraft,save:boolean)=>Promise<void>,
+  compactScreenRefresh?: (ctx:Context,draft:ProfileDraft)=>Promise<void>,
 ): void {
   bot.command("profile", async ctx => startProfileEditor(ctx,repo));
 
@@ -513,12 +514,15 @@ export function registerProfileHandlers(
   };
   const refreshAppearance=async(ctx:Context,draft:ProfileDraft|null,revision:number)=>{
     const clicked=ctx.callbackQuery&&"message" in ctx.callbackQuery?ctx.callbackQuery.message?.message_id:undefined;
-    if(!draft||revision>=draft.revision||!appearanceSteps.has(draft.step)||
+    const compactRefresh=!!draft?.data.compactOrigin&&!!compactScreenRefresh&&
+      ["compact","compact_panel","compact_media"].includes(draft.step);
+    if(!draft||revision>=draft.revision||(!appearanceSteps.has(draft.step)&&!compactRefresh)||
        !Number.isSafeInteger(clicked)||clicked!==draft.data.screenMessageId){
       await acknowledgeAppearance(ctx,"古い画面です。最新の画面から操作してください。");return;
     }
     await acknowledgeAppearance(ctx,"現在の画面に更新します。もう一度操作してください。");
     const d=draft;
+    if(compactRefresh&&compactScreenRefresh){await compactScreenRefresh(ctx,d);return;}
     if(d.step==="hair"||d.step==="body"){
       const k=d.step==="hair"?"h":"b";
       await ctx.editMessageText(choiceText(k,d.data),choiceKeyboard(k,d.revision,d.data));

@@ -18,7 +18,7 @@ import {observeProfileUsername} from "./services/profileRepository.js";
 import {observeRecruitmentContact} from "./services/recruitmentContactRefresh.js";
 import {BOARD_GROUP_CHAT_IDS} from "./services/topicRouting.js";
 import {registerStartlessNavigationHandlers} from "./bot/startlessNavigationHandlers.js";
-import {registerCompactProfileHandlers,startCompactProfileEditor,returnFromCompactAppearance} from "./bot/profileCompactHandlers.js";
+import {registerCompactProfileHandlers,startCompactProfileEditor,returnFromCompactAppearance,refreshCompactProfileScreen} from "./bot/profileCompactHandlers.js";
 import {registerProfileViewerHandlers,startProfileViewer} from "./bot/profileViewerHandlers.js";
 import {registerProfilePostManagement} from "./bot/profilePublicationHandlers.js";
 import {parseProfileViewerPayload} from "./services/profilePublicView.js";
@@ -308,7 +308,7 @@ async function main():Promise<void>{
   await ctx.answerCbQuery("現在のプロフィール画面を開きます。");
   await startCompactProfileEditor(ctx);
  });
- registerProfileHandlers(bot,undefined,undefined,returnFromCompactAppearance);
+ registerProfileHandlers(bot,undefined,undefined,returnFromCompactAppearance,refreshCompactProfileScreen);
  registerProfileViewerHandlers(bot);
  registerProfilePostManagement(bot);
  registerPostingHandlers(bot);

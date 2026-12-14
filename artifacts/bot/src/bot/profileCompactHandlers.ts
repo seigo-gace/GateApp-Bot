@@ -64,7 +64,6 @@ function intro(d:ProfileDraft):string{
   "🪪 プロフィール｜相手募集と共通入力",
   "保存を確定すると、3グループの「みんなのプロフ」へ投稿・更新します。",
   "",
-  "画面下の通常のメッセージ入力欄に、改行して1通にまとめて入力し、送信してください。各行を別々に送らないでください。",
   "1行目：タイトル",
   "2行目：ニックネーム",
   "3行目：身長 体重 年齢",
@@ -76,7 +75,7 @@ function intro(d:ProfileDraft):string{
   "175 80 40",
   "趣味や好きなことを書きます。",
   "",
-  "ポジション・#Like・#Love・目的・場所はボタンで選択。容姿/エリアの選択画面からは［戻る］でこの入力画面に戻れます。",
+  "ポジション・#Like・#Love・目的・場所はボタンで選択。",
   "🖼️🎬 アルバムから写真・動画を合計5件まで登録できます。",
   "投稿や応募中に作成した場合も、元の募集・応募はそのまま残ります。",
  ];
@@ -158,6 +157,13 @@ async function render(telegram:Telegram,id:number,d:ProfileDraft,notice=""){
  const result=await showWizardScreen(telegram,id,old,body,markup);
  if(result.messageId!==old)await profiles.bindScreenMessage(id,d.revision,result.messageId);
 }
+/** Refresh a bound compact screen without changing selection or saving a profile. */
+export async function refreshCompactProfileScreen(ctx:Context,draft:ProfileDraft):Promise<void>{
+ if(ctx.chat?.type!=="private"||!ctx.from)return;
+ const clicked=ctx.callbackQuery&&"message" in ctx.callbackQuery?ctx.callbackQuery.message?.message_id:undefined;
+ if(!Number.isSafeInteger(clicked)||clicked!==draft.data.screenMessageId||!active(draft,draft.revision))return;
+ await render(ctx.telegram,ctx.from.id,draft);
+}
 function seedExisting(profile:Awaited<ReturnType<typeof getProfile>>):ProfileDraft["data"]{
  if(!profile)return {};
  return {
@@ -232,7 +238,7 @@ export async function returnFromCompactAppearance(ctx:Context,draft:ProfileDraft
   }else{
    next=await profiles.putDraft(id,"compact",data,draft.revision);
   }
-  await ctx.answerCbQuery();acknowledged=true;
+  await ctx.answerCbQuery().catch(()=>console.warn("[PROFILE_NAVIGATION_ACK_FAILED]"));acknowledged=true;
   await render(ctx.telegram,id,next,save?"✅ 保存しました。公開内容を更新するには「保存・3掲示板へ投稿」を押してください。":"");
  }catch{
   const message=persisted?"保存は完了しました。画面を開き直してください。":
@@ -271,6 +277,14 @@ export function sourceData(d:Record<string,unknown>):ProfileDraft["data"]{
  };
 }
 export function registerCompactProfileHandlers(bot:Telegraf):void{
+ const rejectOrRefresh=async(ctx:Context,d:ProfileDraft|null,rev:number,message:string)=>{
+  const clicked=ctx.callbackQuery&&"message" in ctx.callbackQuery?ctx.callbackQuery.message?.message_id:undefined;
+  const refresh=!!d&&rev<d.revision&&active(d,d.revision)&&
+   Number.isSafeInteger(clicked)&&clicked===d.data.screenMessageId;
+  await ctx.answerCbQuery(refresh?"現在の画面に更新します。もう一度操作してください。":message)
+   .catch(()=>console.warn("[PROFILE_NAVIGATION_ACK_FAILED]"));
+  if(refresh&&d)await refreshCompactProfileScreen(ctx,d);
+ };
  bot.action(/^pc:(\d+):(deleteposts|deletepostsconfirm|deletepostsback):([a-f0-9]{24})$/,async ctx=>{
   if(ctx.chat?.type!=="private")return;
   const id=ctx.from.id,revision=Number(ctx.match[1]);
@@ -338,7 +352,7 @@ export function registerCompactProfileHandlers(bot:Telegraf):void{
  bot.action(/^pc:(\d+):open:(position|like|love|purpose|place)$/,async ctx=>{
   if(ctx.chat?.type!=="private")return;
   const d=await profiles.getDraft(ctx.from.id),r=Number(ctx.match[1]);
-  if(!active(d,r)||d.step!=="compact"){await ctx.answerCbQuery("古い操作です");return;}
+  if(!active(d,r)||d.step!=="compact"){await rejectOrRefresh(ctx,d,r,"古い操作です");return;}
   const next=await profiles.putDraft(ctx.from.id,"compact_panel",{
    ...d.data,compactPanel:ctx.match[2] as Panel,compactCategory:null,compactPage:0},r);
   await ctx.answerCbQuery().catch(()=>console.warn("[PROFILE_NAVIGATION_ACK_FAILED]"));await render(ctx.telegram,ctx.from.id,next);
@@ -384,7 +398,7 @@ export function registerCompactProfileHandlers(bot:Telegraf):void{
   if(ctx.chat?.type!=="private")return;
   const r=Number(ctx.match[1]),index=Number(ctx.match[2]),d=await profiles.getDraft(ctx.from.id);
   if(!active(d,r)||d.step!=="compact_panel"||!validPanel(d.data.compactPanel)){
-   await ctx.answerCbQuery("古い選択です");return;
+   await rejectOrRefresh(ctx,d,r,"古い選択です");return;
   }
   const p=d.data.compactPanel,x=d.data;
   let updated:ProfileDraft["data"]={...x};
@@ -420,7 +434,11 @@ export function registerCompactProfileHandlers(bot:Telegraf):void{
   if(ctx.chat?.type!=="private")return;
   const r=Number(ctx.match[1]),action=ctx.match[2];
   const d=await profiles.getDraft(ctx.from.id);
-  if(!active(d,r)){await ctx.answerCbQuery("古い画面です");return;}
+  if(!active(d,r)){
+   if(action==="back"||action==="appearance"||action==="media")await rejectOrRefresh(ctx,d,r,"古い画面です");
+   else await ctx.answerCbQuery("古い画面です");
+   return;
+  }
   if(action==="album"){
    await ctx.answerCbQuery();
    const album=d.data.media??[];

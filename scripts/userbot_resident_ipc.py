@@ -7,6 +7,7 @@ or generic Telegram API proxy. Socket is not exposed to the network.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import pathlib
@@ -20,6 +21,7 @@ from userbot_session import SECRETS
 SOCKET_PATH = SECRETS / "userbot_verify.sock"
 MAX_REQUEST_BYTES = 2048
 MAX_RESPONSE_BYTES = 8192
+_ACCOUNT_SALT = os.urandom(32)
 REQUEST_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 ACTIONS = frozenset({"creator_navigation_smoke", "health", "bot_start_menu", "help_button_burst_smoke", "profile_button_smoke", "link_button_smoke", "link_registration_smoke", "link_inline_query_smoke", "link_send_saved_smoke", "link_photo_caption_smoke", "link_video_caption_smoke", "link_rich_flow_smoke", "room_private_smoke", "room_public_readback", "room_public_post_smoke", "profile_topics_readback", "profile_topics_by_id", "bug_report_inbox_provision", "bug_report_delivery_smoke", "topic_entry_audit", "video_sale_readback", "video_sale_payment_form", "tumblr_gate_entry_smoke", "tumblr_winner_dm_smoke", "spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"})
 # Project-approved groups only; never turn this into an arbitrary chat reader.
@@ -60,8 +62,13 @@ async def process_request(client: Any, request: Any) -> dict[str, Any]:
         from userbot_creator_navigation_smoke import run
         return {"request_id":request_id,"action":action,**await run(client)}
     if action == "health":
+        me = await client.get_me()
+        if me is None or getattr(me, "bot", False) or type(me.id) is not int or me.id <= 0:
+            raise RuntimeError("USERBOT_ACCOUNT_ID_UNAVAILABLE")
+        fingerprint = hashlib.sha256(_ACCOUNT_SALT + str(me.id).encode("ascii")).hexdigest()[:16]
         return {"request_id": request_id, "action": action, "authorized": True,
-                "connected": bool(client.is_connected()), "status": "PASS"}
+                "connected": bool(client.is_connected()), "status": "PASS",
+                "account_fingerprint": fingerprint}
     if action in ("spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"):
         from userbot_spoiler_acceptance import run
         return {"request_id": request_id, "action": action, **await run(client, action)}

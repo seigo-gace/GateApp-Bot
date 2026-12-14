@@ -22,6 +22,9 @@ class MockClient:
     def is_connected(self):
         return True
 
+    async def get_me(self):
+        return SimpleNamespace(id=12345,bot=False)
+
     async def get_entity(self, name):
         assert name == "GayBBS_bot"
         return SimpleNamespace(bot=True)

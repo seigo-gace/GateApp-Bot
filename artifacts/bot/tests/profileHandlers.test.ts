@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {registerProfileHandlers} from "../src/bot/profileHandlers.js";
 import {readFileSync} from "node:fs";
 
-function fixture(compactExit?: Parameters<typeof registerProfileHandlers>[3]) {
+function fixture(compactExit?: Parameters<typeof registerProfileHandlers>[3],compactRefresh?: Parameters<typeof registerProfileHandlers>[4]) {
   const handlers = new Map<string, Function>();
   let draft: any = null;
   let profile: any = null;
@@ -51,7 +51,7 @@ function fixture(compactExit?: Parameters<typeof registerProfileHandlers>[3]) {
     action(k: any, fn: Function) { handlers.set(k instanceof RegExp ? "action:" + k.source : "action:" + k, fn); },
     on(k: string, fn: Function) { handlers.set("on:" + k, fn); },
   };
-  registerProfileHandlers(bot as any, repo as any, async () => draft ? "profile" : null, compactExit);
+  registerProfileHandlers(bot as any, repo as any, async () => draft ? "profile" : null, compactExit, compactRefresh);
   function ctx(message = "") {
     return {
       chat: {type: "private", id: 4321}, from: {id: 4321, username: "valid_user"},
@@ -819,7 +819,7 @@ test("production retired-profile route leaves every shared appearance action rea
   assert.equal(route.test(value),false,value);
  }
  for(const value of ["pf:restart","pf:edit:basic","pf:overview:8:basic"])assert.equal(route.test(value),true,value);
- assert.match(source,/registerProfileHandlers\(bot,undefined,undefined,returnFromCompactAppearance\)/);
+ assert.match(source,/registerProfileHandlers\(bot,undefined,undefined,returnFromCompactAppearance,refreshCompactProfileScreen\)/);
 });
 test("compact appearance Back and Save delegate with the full draft and reject stale revisions",async()=>{
  const calls:any[]=[];
@@ -868,4 +868,26 @@ test("failed appearance edit recovers old same-screen keyboard without repeating
  assert.equal(f.sent.at(-1)[0],"edit");
  await f.action(appearanceBack,[String(committed)]);
  assert.equal(f.draft.step,"appearance");
+});
+
+test("stale appearance Back refreshes committed compact state without repeating the transition",async()=>{
+ let f:ReturnType<typeof fixture>;
+ let refreshed=0,exits=0;
+ f=fixture(async(_ctx,d)=>{
+  exits++;
+  await f.repo.putDraft(4321,"compact",d.data,d.revision);
+  throw Error("TEST_COMPACT_RENDER_FAILED");
+ },async(_ctx,d)=>{
+  refreshed++;
+  assert.equal(d.step,"compact");
+  assert.equal(d.data.hair,"短髪");
+ });
+ await f.repo.putDraft(4321,"appearance",{compactOrigin:"profile",screenMessageId:99,hair:"短髪"});
+ const revision=f.draft.revision;
+ await assert.rejects(f.action(appearanceBack,[String(revision)]),/TEST_COMPACT_RENDER_FAILED/);
+ const committed=f.draft.revision;
+ await f.action(appearanceBack,[String(revision)]);
+ assert.equal(refreshed,1);
+ assert.equal(exits,1);
+ assert.equal(f.draft.revision,committed);
 });
