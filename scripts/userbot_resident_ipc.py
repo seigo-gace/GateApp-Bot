@@ -26,7 +26,7 @@ MAX_RESPONSE_BYTES = 8192
 _ACCOUNT_SALT = os.urandom(32)
 REQUEST_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 ACTIONS = frozenset({"creator_navigation_smoke", "health", "bot_start_menu", "help_button_burst_smoke", "profile_button_smoke", "link_button_smoke", "link_registration_smoke", "link_inline_query_smoke", "link_send_saved_smoke", "link_photo_caption_smoke", "link_video_caption_smoke", "link_rich_flow_smoke", "room_private_smoke", "gaybbs_search_navigation_smoke", "gaybbs_help_navigation_smoke", "gaybbs_profile_navigation_smoke", "gaybbs_utilities_navigation_smoke", "gaybbs_notice_private_smoke", "gaybbs_recruit_navigation_smoke", "gaybbs_profile_fixture_smoke", "room_public_readback", "room_public_post_smoke", "profile_topics_readback", "profile_topics_by_id", "bug_report_inbox_provision", "bug_report_delivery_smoke", "topic_entry_audit", "video_sale_readback", "video_sale_payment_form", "tumblr_gate_entry_smoke", "tumblr_winner_dm_smoke", "spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"})
-ACTIONS = ACTIONS | frozenset("gaybbs_"+case+"_smoke" for case in TAG_CASES) | frozenset("gaybbs_public_"+case+"_smoke" for case in PUBLIC_CASES)
+ACTIONS = ACTIONS | frozenset("gaybbs_"+case+"_smoke" for case in TAG_CASES) | frozenset("gaybbs_public_"+case+"_smoke" for case in PUBLIC_CASES) | frozenset("gaybbs_existing_"+case+"_smoke" for case in ("room","link_text","link_photo","link_video","link_rich","bug_report"))
 # Project-approved groups only; never turn this into an arbitrary chat reader.
 ROOM_READ_CHATS = frozenset({-1003847210571, -1002373696859, -1003770334893})
 EXPECTED_MENU = [
@@ -341,6 +341,15 @@ async def process_request(client: Any, request: Any) -> dict[str, Any]:
     if action == "link_registration_smoke":
         from userbot_link_flow_smoke import run
         return {"request_id": request_id, **await run(client)}
+    if action in {"gaybbs_existing_"+case+"_smoke" for case in ("room","link_text","link_photo","link_video","link_rich","bug_report")}:
+        from userbot_gaybbs_navigation_smoke import assert_test_account
+        await assert_test_account(client)
+        original={"room":"room_private_smoke","link_text":"link_registration_smoke",
+                  "link_photo":"link_photo_caption_smoke","link_video":"link_video_caption_smoke",
+                  "link_rich":"link_rich_flow_smoke","bug_report":"bug_report_delivery_smoke"}[action.removeprefix("gaybbs_existing_").removesuffix("_smoke")]
+        # Existing, independently bounded action; no untrusted method or args.
+        result=await process_request(client,{"request_id":request_id,"action":original})
+        return {**result,"request_id":request_id,"action":action}
     if action.startswith("gaybbs_public_") and action.removeprefix("gaybbs_public_").removesuffix("_smoke") in PUBLIC_CASES:
         from userbot_gaybbs_public_acceptance import run
         return {"request_id":request_id,"action":action,**await run(client,action.removeprefix("gaybbs_public_").removesuffix("_smoke"))}

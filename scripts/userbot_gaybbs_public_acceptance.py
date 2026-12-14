@@ -228,18 +228,18 @@ async def profile(f):
 
 async def room(f):
     await f.click("募集+Room",rb"dm:room",lambda m:"Room作成" in labels(m),"room_method")
-    method=callback(f.screen,"Room作成",rb"room:[A-Za-z0-9_:]+")
-    await f.click(method.text,rb"room:[A-Za-z0-9_:]+",lambda m:"1行目" in body(m) and "募集+Room" in body(m),"room_input")
+    method=callback(f.screen,"Room作成",rb"room:mode:[1-9][0-9]*:jitsi")
+    await f.click(method.text,rb"room:mode:[1-9][0-9]*:jitsi",lambda m:"1行目" in body(m) and "募集+Room" in body(m),"room_input")
     manual="3行目" in body(f.screen)
     payload=f.before_title+("\nE2Eテスト\n170 70 30" if manual else "")+"\n自動検証です。参加不要。"
     preview=lambda m:f.before_title in body(m) and "▶ 即開始" in labels(m)
     await f.input(payload,preview,"public_initial_input")
     if manual:
         p=next(x for x in labels(f.screen) if "ポジション" in x)
-        await f.click(p,rb"room:[A-Za-z0-9_:]+",lambda m:"ポジションを選んで" in body(m),"public_position")
-        await f.click("リバ",rb"room:positionchoice:[A-Za-z0-9_:]+",preview,"public_position_selected")
+        await f.click(p,rb"room:position:[1-9][0-9]*",lambda m:"ポジションを選んで" in body(m),"public_position")
+        await f.click("リバ",rb"room:positionchoice:[1-9][0-9]*:[0-9]+",preview,"public_position_selected")
     manager=lambda m:"投稿ID：" in body(m) and "🔴 LIVE中" in body(m) and "✏️ 編集" in labels(m)
-    await f.publish_click("▶ 即開始",rb"room:[A-Za-z0-9_:]+",manager,"public_publish")
+    await f.publish_click("▶ 即開始",rb"room:plan:[1-9][0-9]*:now",manager,"public_publish")
     original=await f.read_public(f.before_title)
     f.steps.append("public_readback")
     owner_rows=rows(f.screen)
@@ -274,10 +274,22 @@ async def notice(f):
     if "✏️ 編集" not in labels(f.screen):
         raise RuntimeError("NOTICE_PUBLISHED_EDIT_ENTRY_MISSING")
     await f.click("✏️ 編集",rb"notice:owner:edit:[1-9][0-9]*",lambda m:has_text(m,f.before_title) and "変更を反映" in labels(m),"published_edit_open")
-    # The actual published-edit transport is not yet supplied by the product.
-    # Keep this case failed until the approved editor is connected, rather
-    # than simulating an update or publishing a second notice.
-    raise RuntimeError("NOTICE_PUBLISHED_EDIT_CONTRACT_INCOMPLETE")
+    # This uses only an observed body action and the genuine existing editor.
+    # A missing transport or missing commit fails the test, never a synthetic PASS.
+    data=notice_fields(f.screen).get("title")
+    if not data:raise RuntimeError("NOTICE_PUBLISHED_TITLE_ACTION_MISSING")
+    old=await f.snapshot()
+    previous=f.screen.id
+    from telethon import functions
+    f.stage="published_title_open"
+    await f.client(functions.messages.GetBotCallbackAnswerRequest(peer=f.bot,msg_id=previous,data=data.encode("ascii")))
+    await f.wait(old,lambda m:has_text(m,"タイトルを入力してください"),previous)
+    await f.input(f.after_title,lambda m:has_text(m,f.after_title) and "変更を反映" in labels(m),"published_edit_input")
+    f.stage="published_edit_commit"
+    # No second publish callback is ever accepted as an edit.
+    await f.click("変更を反映",rb"notice:owner:apply:[1-9][0-9]*",lambda m:"告知/予告 管理" in body(m) and f.after_title in body(m),"published_edit_commit")
+    await f.assert_updated(original,f.after_title)
+    f.steps.append("same_public_messages_updated")
 
 REQUIRED_STEPS={
  "recruit":{"public_topic_entry_latest_menu","no_existing_test_post","public_initial_input","public_publish","public_readback","published_edit_open","published_child_back","published_edit_input","published_edit_commit","same_public_messages_updated","published_delete_back"},

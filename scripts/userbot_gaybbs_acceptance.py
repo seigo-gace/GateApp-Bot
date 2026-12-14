@@ -28,7 +28,8 @@ PRIVATE_ACTIONS=(
 FIXTURE_ACTIONS=("gaybbs_profile_fixture_smoke",)+tuple(
     "gaybbs_"+case+"_smoke" for case in sorted(TAG_CASES))
 PUBLIC_ACTIONS=tuple("gaybbs_public_"+k+"_smoke" for k in sorted(PUBLIC_CASES))
-ALL_ACTIONS=PRIVATE_ACTIONS+FIXTURE_ACTIONS+PUBLIC_ACTIONS
+EXISTING_ACTIONS=tuple("gaybbs_existing_"+k+"_smoke" for k in ("room","link_text","link_photo","link_video","link_rich","bug_report"))
+ALL_ACTIONS=PRIVATE_ACTIONS+FIXTURE_ACTIONS+PUBLIC_ACTIONS+EXISTING_ACTIONS
 REQUIRED={
     "gaybbs_help_navigation_smoke": {"menu_exact_11","help_home","help_back_posting"} |
         {"help_"+s for s in ("profile","room","announcement","link","search")} |
@@ -70,6 +71,15 @@ def valid_result(action,result):
     if action=="gaybbs_notice_private_smoke":
         return result.get("published") is False and REQUIRED[action]<=steps and bool(
             {"initial_input_deleted","existing_fixture_resumed"}&steps)
+    if action in EXISTING_ACTIONS:
+        case=action.removeprefix("gaybbs_existing_").removesuffix("_smoke")
+        if case=="room":return {"start_menu","room_method","room_input_preview","room_input_deleted","cancel_menu_restored"}<=steps
+        required={"link_text":("link_editor_opened","two_line_button_accepted","blue_selected","preview_present","registration_receipt","input_deleted"),
+                  "link_photo":("photo_received","photo_registration_receipt","registered_edit_preview","registered_code_preserved"),
+                  "link_video":("video_received","caption_sent","real_url_button","registration_receipt"),
+                  "link_rich":("rich_add","rich_delete","rich_field_select","rich_text_change","registered_code_created","registered_edit_reopened","registered_code_preserved","real_url_button_visible","no_public_post"),
+                  "bug_report":("userbot_inbox_received","receipt_visible","input_deleted")}[case]
+        return all(result.get(k) is True for k in required)
     if action in PUBLIC_ACTIONS:
         case=action.removeprefix("gaybbs_public_").removesuffix("_smoke")
         return result.get("published") is True and result.get("same_original_messages") is True and result.get("destination_count")=={"profile":3,"room":2,"notice":1,"recruit":1}[case] and PUBLIC_REQUIRED[case]<=steps
@@ -118,7 +128,7 @@ def safe_error(result):
     return value if isinstance(value,str) and re.fullmatch(r"[A-Z0-9_]{1,128}",value) else "TEST_RESULT_INVALID"
 
 async def execute(actions,invoke,check,record):
-    if not actions or len(set(actions))!=len(actions) or any(a not in ALL_ACTIONS for a in actions) or (any(a in PUBLIC_ACTIONS for a in actions) and len(actions)!=1):
+    if not actions or len(set(actions))!=len(actions) or any(a not in ALL_ACTIONS for a in actions) or (any(a in PUBLIC_ACTIONS+EXISTING_ACTIONS for a in actions) and len(actions)!=1):
         raise ValueError("ACTION_SCOPE_INVALID")
     report={a:{"status":"NOT_RUN"} for a in actions}
     record(report)

@@ -762,13 +762,13 @@ function noticeTextInputGuide(data:Record<string,unknown>):string{
  const field=String(data.editField||"initial");
  const link=field==="link"?noticeUrlButton(data):undefined;
  switch(field){
-  case "title":return "タイトルを入力してください。";
-  case "body":return "内容を入力してください。";
+  case "title":return "タイトルを入力してください。画面下の通常のメッセージ入力欄から1通で送信します。例：イベントのお知らせ";
+  case "body":return "内容を入力してください。画面下の通常のメッセージ入力欄から説明文を送信します。改行できます。";
   case "deadline":return "受付終了日時（YYYY/MM/DD HH:mm）または「なし」を入力してください。";
   case "link":return (link?"現在のボタン："+link.text+"\n現在のURL："+link.url+"\n\n":"")+
    "1行目：ボタン名\n2行目：HTTPS URL\n登録後はプレビューでボタンをタップして確認できます。「なし」で解除できます。";
   case "media":return "画像・動画・ステッカーを送信してください（合計最大5件）。「なし」で解除できます。";
-  default:return "1行目：タイトル\n2行目：説明\n画像・動画・ステッカーもこの画面で送信できます。素材があれば文章は省略できます。";
+  default:return "画面下の通常のメッセージ入力欄に、次の形式で入力して1通で送信してください。\n1行目：タイトル\n2行目：説明\n\n例：イベントのお知らせ\n詳しい内容はこちらです。\n画像・動画・ステッカーもこの画面で送信できます。素材があれば文章は省略できます。";
  }
 }
 async function showNoticeTextInput(telegram:Telegram,userId:number,d:EditorDraft):Promise<void>{

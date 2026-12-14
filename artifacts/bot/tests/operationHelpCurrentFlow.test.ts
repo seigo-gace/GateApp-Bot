@@ -79,3 +79,5 @@ test("all five instructions are rich, stepwise and readable without developer te
 });
 
 test("input help points to the native message composer and gives a single-message instruction",()=>{assert.match(sectionText.profile,/通常のメッセージ入力欄/);assert.match(sectionText.profile,/1通にまとめて送信/);assert.match(sectionText.room,/通常のメッセージ入力欄/);});
+
+test("notice help and input instructions describe the adopted seven-field editor",()=>{const t=sectionText.announcement;assert.match(t,/通常のメッセージ入力欄/);assert.match(t,/［編集］［未登録］/);assert.match(t,/［投稿する］/);assert.match(t,/受付期限/);assert.doesNotMatch(t,/［📝 本文編集］|［📅 日時・受付］|［🔗 プロフ連携］/);});

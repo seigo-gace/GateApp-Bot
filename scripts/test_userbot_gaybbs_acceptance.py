@@ -19,7 +19,7 @@ class RunnerTests(unittest.TestCase):
         ipc.assert_awaited_once_with("health")
     def test_postflight_mismatch_is_not_pass_and_blocks_next(self):
         a,b="bot_start_menu","help_button_burst_smoke"
-        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":39}
+        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":45}
         menu={"status":"PASS","action":a,"menu_matches_contract":True,"row_sizes":[3,2,2,3,1]}
         ipc=AsyncMock(side_effect=[good,good,menu,{**good,"account_fingerprint":"b"*16}])
         report=asyncio.run(execute([a,b],ipc,lambda:(1,2),lambda _:None))
@@ -27,7 +27,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(report[b]["status"],"BLOCKED")
     def test_verified_case_is_pass_and_failure_is_not_retried(self):
         a,b,c="bot_start_menu","help_button_burst_smoke","gaybbs_help_navigation_smoke"
-        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":39}
+        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":45}
         menu={"status":"PASS","action":a,"menu_matches_contract":True,"row_sizes":[3,2,2,3,1]}
         ipc=AsyncMock(side_effect=[good,good,menu,good,good,{"status":"FAIL","action":b,"error":"TEST_FAILED"},good])
         receipts=[]
@@ -43,3 +43,15 @@ class RunnerTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+class ExistingActionAcceptanceTests(unittest.TestCase):
+    def test_existing_room_requires_full_flow_not_entry_only(self):
+        r={"action":"gaybbs_existing_room_smoke","status":"PASS","steps":["start_menu","room_method"]}
+        self.assertFalse(valid_result(r["action"],r))
+        r["steps"]+=["room_input_preview","room_input_deleted","cancel_menu_restored"]
+        self.assertTrue(valid_result(r["action"],r))
+    def test_existing_report_requires_both_receipts_and_input_deletion(self):
+        r={"action":"gaybbs_existing_bug_report_smoke","status":"PASS","userbot_inbox_received":True,"receipt_visible":True}
+        self.assertFalse(valid_result(r["action"],r))
+        r["input_deleted"]=True
+        self.assertTrue(valid_result(r["action"],r))
