@@ -868,3 +868,26 @@ class GaybbsNavigationCoverageTests(unittest.TestCase):
             _,photo,video=runner.call_args.args
             self.assertEqual(photo().read(8),b"\x89PNG\r\n\x1a\n")
             self.assertEqual(video().read(8)[4:],b"ftyp")
+
+    def test_every_profile_tag_page_has_a_bounded_action(self):
+        from userbot_gaybbs_navigation_smoke import TAG_CASES
+        from userbot_resident_ipc import ACTIONS
+        from unittest.mock import AsyncMock
+        self.assertEqual(len(TAG_CASES),28)
+        for case in TAG_CASES:
+            action="gaybbs_"+case+"_smoke"
+            self.assertIn(action,ACTIONS)
+            with patch("userbot_gaybbs_navigation_smoke.run",new=AsyncMock(return_value={"status":"PASS","steps":["fixture"]})) as runner:
+                result=asyncio.run(process_request(MockClient(),{"request_id":"tag-ci","action":action}))
+                self.assertEqual(result["action"],action)
+                runner.assert_awaited_once_with(unittest.mock.ANY,case)
+        with self.assertRaisesRegex(ValueError,"ACTION_NOT_ALLOWLISTED"):
+            asyncio.run(process_request(MockClient(),{"request_id":"bad-tag","action":"gaybbs_profile_tag_like_7_0_smoke"}))
+    def test_fixture_profile_rejects_other_profile_and_publication(self):
+        from userbot_gaybbs_navigation_smoke import fixture_profile,TEST_PROFILE_TITLE
+        msg=SimpleNamespace(raw_text="プロフィール｜相手募集と共通入力\nタイトル："+TEST_PROFILE_TITLE,buttons=[])
+        self.assertTrue(fixture_profile(msg))
+        msg.buttons=[[SimpleNamespace(text="🗑 投稿を削除")]]
+        self.assertFalse(fixture_profile(msg))
+        msg.buttons=[];msg.raw_text="プロフィール｜相手募集と共通入力\nタイトル：別のプロフィール"
+        self.assertFalse(fixture_profile(msg))

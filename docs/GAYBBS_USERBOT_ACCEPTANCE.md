@@ -9,9 +9,9 @@
 |---|---|---|
 | 投稿メニュー | bot_start_menu | 11ボタン配置、個別遷移は各試験 |
 | 操作説明 | gaybbs_help_navigation_smoke | 5詳細・戻る・最新配置、各機能を開く実遷移は残る |
-| 相手募集 | 既存Source/CI | 直接入力・全選択・戻る・公開確認の利用者試験が不足 |
+| 相手募集 | gaybbs_recruit_navigation_smoke | 試験下書き入力、選択・戻る・アルバム・取消。公開、応募、全候補は残る |
 | 募集+Room | room_private_smoke, room_public_readback | 私的入力、取消、公開既存読取。選択全候補、全日時、応募・承諾/拒否・開始終了の完全実操作は残る |
-| プロフ | gaybbs_profile_navigation_smoke, profile_button_smoke | 親/容姿/選択/アルバムの戻り、原入力保持。全候補トグル、入力・非公開保存、公開後管理、閲覧リンクは残る |
+| プロフ | gaybbs_profile_navigation_smoke, gaybbs_profile_fixture_smoke, gaybbs_profile_tag_{like/love}_{分類}_{ページ}_smoke | 親/容姿/全11子地域/選択/アルバムの戻り、専用下書き入力、全7ポジション、非公開保存、全28タグページ全候補ON/OFFと復元。公開後管理、閲覧リンク、容姿/地域全候補の変更は残る |
 | 告知/予告 | gaybbs_notice_private_smoke | 既存Rich試験を接続。初期入力、タイトル、参加設定、写真動画、取消。残る各欄と正式公開・応募は未実装 |
 | リンク作成 | link_rich_flow_smoke, link_registration_smoke, link_photo_caption_smoke, link_video_caption_smoke, link_send_saved_smoke | 既存実試験に実callback観測の条件を追加。最終採用text_linkとの一致、全リンク操作・戻るは残る |
 | 検索/フィルター | gaybbs_search_navigation_smoke | 5条件ON/OFF、Like/Love、年齢、キーワード、結果、戻る。全候補/全ページ・公開結果リンク実到達は残る |

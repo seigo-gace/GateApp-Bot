@@ -14,7 +14,12 @@ APPEARANCE_ROWS=[["髪型","体型","エリア","戻る"],["保存"]]
 SEARCH_HOME=[2,2,2,1]
 SEARCH_FILTER=[3,3,2,2]
 SEARCH_RECRUIT_FILTER=[3,2]
-CASES=frozenset(("help","search","profile","utilities"))
+TAG_PAGE_COUNTS=(1,2,5,3,2,1)
+TAG_CASES=frozenset("profile_tag_"+kind+"_"+str(cat)+"_"+str(page)
+    for kind in ("like","love") for cat,count in enumerate(TAG_PAGE_COUNTS) for page in range(count))
+CASES=frozenset(("help","search","profile","utilities","recruit","profile_fixture"))|TAG_CASES
+TEST_TITLE="E2E動作検証（未投稿）"
+TEST_PROFILE_TITLE="E2E専用プロフィール（非公開）"
 
 def rows(m):
     # Telegram may expose native copy/URL controls only in raw reply_markup.
@@ -140,7 +145,7 @@ async def search_case(f):
         # One actual candidate selected and deselected; no assumed index.
         candidate=next((v for v in labels(f.screen) if v.startswith("▫️ ")),None)
         if not candidate:raise RuntimeError("SEARCH_CANDIDATE_MISSING")
-        value=candidate[2:]
+        value=candidate.removeprefix("▫️ ")
         pick=rb"search:pick:[1-9][0-9]*:"+key.encode()+rb":[0-9]+"
         await f.click(candidate,pick,lambda m:"✅ "+value in labels(m) and display+"："+value in body(m),"search_pick_"+key)
         await f.click("✅ "+value,pick,lambda m:candidate in labels(m) and display+"：指定なし" in body(m),"search_unpick_"+key)
@@ -153,7 +158,7 @@ async def search_case(f):
         page=rb"search:tagpage:[1-9][0-9]*:"+kind.encode()+rb":[0-9]+:[0-9]+"
         await f.click(category,page,lambda m:"↩ 分類へ" in labels(m),"search_category_"+kind)
         candidate=next(v for v in labels(f.screen) if v.startswith("▫️ "))
-        value=candidate[2:]
+        value=candidate.removeprefix("▫️ ")
         pick=rb"search:tagpick:[1-9][0-9]*:"+kind.encode()+rb":[0-9]+:[0-9]+"
         await f.click(candidate,pick,lambda m:"✅ "+value in labels(m),"search_tag_pick_"+kind)
         await f.click("✅ "+value,pick,lambda m:candidate in labels(m),"search_tag_unpick_"+kind)
@@ -184,6 +189,13 @@ async def profile_case(f):
                       lambda m:rows(m)==APPEARANCE_ROWS and body(m)==appearance,"profile_back_"+key)
     await f.click("エリア",rb"pf:ap:[1-9][0-9]*:area",
                   lambda m:"全国13ブロック" in body(m) and "↩ 戻る" in labels(m),"profile_area")
+    for region in ("東北","甲信越","北陸","北関東","東京","南関東","東海","関西","中国","四国","九州"):
+        title=next((v for v in labels(f.screen) if v in ("▫️ "+region,"✅ "+region)),None)
+        if title is None:raise RuntimeError("REGION_BUTTON_MISSING")
+        await f.click(title,rb"pf:ar:[1-9][0-9]*:r:[0-9]+",
+                      lambda m:region+"｜エリアを選択" in body(m) and "↩ 戻る" in labels(m),"profile_region_"+str(("東北","甲信越","北陸","北関東","東京","南関東","東海","関西","中国","四国","九州").index(region)))
+        await f.click("↩ 戻る",rb"pf:ar:[1-9][0-9]*:back",
+                      lambda m:"全国13ブロック" in body(m),"profile_region_back_"+str(("東北","甲信越","北陸","北関東","東京","南関東","東海","関西","中国","四国","九州").index(region)))
     await f.click("↩ 戻る",rb"pf:ar:[1-9][0-9]*:back",
                   lambda m:rows(m)==APPEARANCE_ROWS and body(m)==appearance,"profile_area_back")
     await f.click("戻る",rb"pf:ap:[1-9][0-9]*:back",
@@ -221,6 +233,115 @@ async def utilities_case(f):
     if url!="https://t.me/CreateVdobot":raise RuntimeError("CREATOR_DESTINATION_MISMATCH")
     f.steps.extend(("invite_native_copy_observed","creator_url_observed"))
 
+async def recruit_case(f):
+    editor=lambda m:"容姿/エリア" in labels(m) and "🪪 プロフ登録" in labels(m) and "キャンセル" in labels(m)
+    await f.click("相手募集",rb"dm:recruit",editor,"recruit_editor")
+    # No existing non-test draft is overwritten. Initial instructions can
+    # include profile-linked tag selections, which are retained.
+    if "1行目：タイトル" in body(f.screen) and "相手募集を作成" in body(f.screen):
+        payload=TEST_TITLE+"\n公開しない検証"
+        if "3行目：身長" in body(f.screen):
+            payload=TEST_TITLE+"\nE2Eテスト\n170 70 30\n公開しない検証"
+        await f.input(payload,lambda m:editor(m) and TEST_TITLE in body(m),"recruit_input")
+    elif TEST_TITLE not in body(f.screen):
+        raise RuntimeError("NONFIXTURE_DRAFT_PRESERVED")
+    def preview(m):return editor(m) and TEST_TITLE in body(m)
+    for key in ("position","purpose","place","like","love"):
+        p=rb"recruit:panel:[1-9][0-9]*:"+key.encode()
+        candidates=[b for row in (f.screen.buttons or []) for b in row if
+                    isinstance(getattr(b,"data",None),bytes) and re.fullmatch(p,b.data)]
+        if not candidates and key=="position":continue # linked profile
+        if len(candidates)!=1:raise RuntimeError("RECRUIT_SELECTOR_MISSING")
+        await f.click(candidates[0].text,p,lambda m:"↩ 戻る" in labels(m) and "キャンセル" in labels(m),"recruit_panel_"+key)
+        if key in ("like","love"):
+            choices=[b for row in f.screen.buttons for b in row if
+                     isinstance(getattr(b,"data",None),bytes) and re.fullmatch(rb"recruit:tagcat:[1-9][0-9]*:[0-9]+",b.data)]
+            if not choices:raise RuntimeError("RECRUIT_TAG_CATEGORY_MISSING")
+            await f.click(choices[0].text,rb"recruit:tagcat:[1-9][0-9]*:[0-9]+",
+                          lambda m:"✅ 保存" in labels(m),"recruit_tag_category_"+key)
+            await f.click("↩ 戻る",rb"recruit:tagback:[1-9][0-9]*",
+                          lambda m:sizes(m)==[3,3,2],"recruit_tag_category_back_"+key)
+        elif key in ("purpose","place"):
+            candidate=next(v for v in labels(f.screen) if v.startswith("▫️ "))
+            value=candidate.removeprefix("▫️ ")
+            pick=rb"recruit:select:[1-9][0-9]*:"+key.encode()+rb":[0-9]+"
+            # Place is exclusive; do not replace a preexisting selection.
+            if key!="place" or not any(x.startswith("✅ ") and x!="✅ 保存" for x in labels(f.screen)):
+                await f.click(candidate,pick,lambda m:"✅ "+value in labels(m),"recruit_select_"+key)
+                await f.click("✅ "+value,pick,lambda m:candidate in labels(m),"recruit_unselect_"+key)
+        await f.click("↩ 戻る",rb"recruit:tagback:[1-9][0-9]*",preview,"recruit_back_"+key)
+    await f.click("容姿/エリア",rb"recruit:appearance:[1-9][0-9]*",lambda m:rows(m)==APPEARANCE_ROWS,"recruit_appearance")
+    await f.click("戻る",rb"ra:ap:[1-9][0-9]*:back",preview,"recruit_appearance_back")
+    album=next(v for v in labels(f.screen) if "アルバム " in v)
+    await f.click(album,rb"recruit:albumopen:[1-9][0-9]*",lambda m:"アルバム" in body(m) and "↩ 戻る" in labels(m),"recruit_album")
+    await f.click("↩ 戻る",rb"recruit:albumback:[1-9][0-9]*",preview,"recruit_album_back")
+    await f.click("キャンセル",rb"recruit:cancel:[1-9][0-9]*",lambda m:rows(m)==EXPECTED_MENU,"recruit_cancel")
+
+def fixture_profile(m):
+    return ("タイトル："+TEST_PROFILE_TITLE in body(m)
+            and "プロフィール｜相手募集と共通入力" in body(m)
+            and "🗑 投稿を削除" not in labels(m))
+
+async def profile_fixture_case(f):
+    home=lambda m:"プロフィール｜相手募集と共通入力" in body(m) and "容姿/エリア" in labels(m)
+    await f.click("プロフ作成",rb"dm:profile",home,"profile_fixture_home")
+    if not fixture_profile(f.screen):
+        if "【入力済みプレビュー】" in body(f.screen) or any(x.startswith("✅ ") and x!="✅ 保存・3掲示板へ投稿" for x in labels(f.screen)) or not any("アルバム 0/5" in x for x in labels(f.screen)):
+            raise RuntimeError("NONFIXTURE_PROFILE_PRESERVED")
+        # Only a blank editor is populated; never overwrite a saved profile.
+        await f.input(TEST_PROFILE_TITLE+"\nE2Eテスト\n170 70 30\n非公開の自動検証",fixture_profile,"profile_fixture_input")
+    p=rb"pc:[1-9][0-9]*:open:position"
+    candidates=[b for row in f.screen.buttons for b in row if
+                isinstance(getattr(b,"data",None),bytes) and re.fullmatch(p,b.data)]
+    if len(candidates)!=1:raise RuntimeError("PROFILE_POSITION_MISSING")
+    await f.click(candidates[0].text,p,lambda m:"ポジションを選択" in body(m),"profile_fixture_position")
+    # Mandatory single selection: every observed candidate must become selected.
+    vals=[x.removeprefix("▫️ ").removeprefix("✅ ") for x in labels(f.screen)
+          if x.startswith(("▫️ ","✅ ")) and x!="✅ 保存"]
+    if len(vals)!=7:raise RuntimeError("POSITION_COUNT_MISMATCH")
+    for i,value in enumerate(vals):
+        label=next(x for x in labels(f.screen) if x in ("▫️ "+value,"✅ "+value))
+        await f.click(label,rb"pc:[1-9][0-9]*:pick:[0-9]+",
+                      lambda m:"✅ "+value in labels(m) and sum(x.startswith("✅ ") and x!="✅ 保存" for x in labels(m))==1,"profile_position_"+str(i))
+    await f.click("✅ 保存",rb"pc:[1-9][0-9]*:back",fixture_profile,"profile_position_save")
+    await f.click("容姿/エリア",rb"pc:[1-9][0-9]*:appearance",lambda m:rows(m)==APPEARANCE_ROWS,"profile_fixture_appearance")
+    # Only non-public section Save. Never press the public three-board Save.
+    await f.click("保存",rb"pf:section:[1-9][0-9]*:save",
+                  lambda m:fixture_profile(m) and "✅ 保存しました。" in body(m),"profile_private_save")
+
+async def profile_tag_case(f,case):
+    _,_,kind,c,p=case.split("_")
+    cat,page=int(c),int(p)
+    await f.click("プロフ作成",rb"dm:profile",fixture_profile,"profile_tags_fixture")
+    pattern=rb"pc:[1-9][0-9]*:open:"+kind.encode()
+    items=[b for row in f.screen.buttons for b in row if
+           isinstance(getattr(b,"data",None),bytes) and re.fullmatch(pattern,b.data)]
+    if len(items)!=1:raise RuntimeError("TAG_PANEL_NOT_FOUND")
+    await f.click(items[0].text,pattern,lambda m:sizes(m)==[3,3,2],"tag_categories")
+    cat_pattern=rb"pc:[1-9][0-9]*:cat:"+str(cat).encode()
+    items=[b for row in f.screen.buttons for b in row if
+           isinstance(getattr(b,"data",None),bytes) and re.fullmatch(cat_pattern,b.data)]
+    if len(items)!=1:raise RuntimeError("TAG_CATEGORY_NOT_FOUND")
+    await f.click(items[0].text,cat_pattern,lambda m:"✅ 保存" in labels(m),"tag_category")
+    for i in range(page):
+        await f.click("次 ➡️",rb"pc:[1-9][0-9]*:page:"+str(i+1).encode(),
+                      lambda m:"✅ 保存" in labels(m),"tag_page_"+str(i+1))
+    selected_before=tuple(x for x in labels(f.screen) if x.startswith("✅ ") and x!="✅ 保存")
+    candidates=[x for x in labels(f.screen) if x.startswith(("▫️ ","✅ ")) and x!="✅ 保存"]
+    expected=min(12,(11,22,54,25,16,12)[cat]-page*12)
+    if expected==1:expected=2
+    if cat==3 and page==0:expected=12
+    if cat==3 and page==1:expected=11
+    if len(candidates)!=expected:raise RuntimeError("TAG_PAGE_COUNT_MISMATCH")
+    for i,label in enumerate(candidates):
+        value=label.removeprefix("▫️ ").removeprefix("✅ ")
+        opposite=("▫️ " if label.startswith("✅ ") else "✅ ")+value
+        await f.click(label,rb"pc:[1-9][0-9]*:pick:[0-9]+",lambda m:opposite in labels(m),"tag_toggle_"+str(i))
+        await f.click(opposite,rb"pc:[1-9][0-9]*:pick:[0-9]+",lambda m:label in labels(m),"tag_restore_"+str(i))
+    if tuple(x for x in labels(f.screen) if x.startswith("✅ ") and x!="✅ 保存")!=selected_before:
+        raise RuntimeError("TAG_RESTORE_MISMATCH")
+    await f.click("✅ 保存",rb"pc:[1-9][0-9]*:savepanel",fixture_profile,"tag_back_profile")
+
 async def run(client:Any,case="search"):
     if case not in CASES:return {"status":"FAIL","error":"GAYBBS_CASE_NOT_ALLOWED","steps":[]}
     f=None
@@ -230,7 +351,11 @@ async def run(client:Any,case="search"):
             raise RuntimeError("TARGET_NOT_BOT")
         f=Flow(client,bot)
         await f.start()
-        await {"help":help_case,"search":search_case,"profile":profile_case,"utilities":utilities_case}[case](f)
+        if case in TAG_CASES:
+            await profile_tag_case(f,case)
+        else:
+            await {"help":help_case,"search":search_case,"profile":profile_case,"utilities":utilities_case,
+                   "recruit":recruit_case,"profile_fixture":profile_fixture_case}[case](f)
         return {"status":"PASS","case":case,"steps":f.steps,"no_public_post":True}
     except Exception:
         return {"status":"FAIL","case":case,"steps":f.steps if f else [],
