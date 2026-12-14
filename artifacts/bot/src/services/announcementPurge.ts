@@ -97,7 +97,7 @@ export async function purgeDisposableAnnouncements(limit=20):Promise<number>{
   // active drafts must not be deleted because another announcement ends.
   await client.query(
    `DELETE FROM public_post_drafts WHERE module='announcement'
-      AND step='published' AND owner_user_id IN
+      AND step='published' AND data->>'noticeEditRevisionTombstone' IS DISTINCT FROM 'true' AND owner_user_id IN
       (SELECT owner_user_id FROM announcement_posts
        WHERE announcement_id=ANY($1::bigint[]))`,[ids]);
   const deleted=await client.query(
@@ -122,6 +122,7 @@ export async function purgeAbandonedDrafts(maxAgeDays=7):Promise<number>{
   `DELETE FROM public_post_drafts
     WHERE module IN ('announcement','link','room')
       AND step NOT IN ('saved')
+      AND data->>'noticeEditRevisionTombstone' IS DISTINCT FROM 'true'
       AND updated_at<NOW()-($1::int * INTERVAL '1 day')
     RETURNING owner_user_id`,[maxAgeDays]);
  return r.rows.length;

@@ -1404,7 +1404,10 @@ export function registerPostingHandlers(bot:Telegraf):void{
   }
   try{
    await applyPublishedNoticeEdit(ctx.telegram,owner,Number(d.data.noticeEditSourceId),Number(d.data.noticeEditSourceRevision),d.data);
-   await markDraftPublished(owner,"announcement",rev);
+   // Keep only the revision tombstone, not the private editor payload.
+   // Otherwise an edited source has no new request_key and a subsequent
+   // edit could reuse the old callback revision after draft deletion.
+   await updateDraft(owner,"announcement",rev,"published",{noticeEditRevisionTombstone:true});
    await ctx.answerCbQuery("元の投稿を更新しました");
    await showPublishedNoticeOwner(ctx.telegram,owner,Number(d.data.noticeEditSourceId),screen.message_id);
   }catch(e){
@@ -1515,7 +1518,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
     if(d.data.noticeEditSourceId){
      const message="message" in ctx.callbackQuery?ctx.callbackQuery.message:undefined;
      if(message?.chat.id!==ctx.from.id||message?.message_id!==d.data.screenMessageId){await ctx.answerCbQuery("古い編集操作です。");return;}
-     await updateDraft(ctx.from.id,"announcement",rev,"cancelled",{cancelled:true});
+     await updateDraft(ctx.from.id,"announcement",rev,"cancelled",{noticeEditRevisionTombstone:true});
      await clearNoticeStickerPreviews(ctx.telegram,ctx.from.id,d.data);
      await ctx.answerCbQuery();await showPublishedNoticeOwner(ctx.telegram,ctx.from.id,Number(d.data.noticeEditSourceId),Number(d.data.screenMessageId)||undefined);return;
     }

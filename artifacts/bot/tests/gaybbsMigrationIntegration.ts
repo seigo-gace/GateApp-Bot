@@ -1023,9 +1023,17 @@ try{
  await invokeNotice("notice:owner:apply:"+editDraft.revision,999);
  assert.equal(actualEdit,0);
  await invokeNotice("notice:owner:apply:"+editDraft.revision);
- assert.equal(actualEdit,1);assert.equal(await getDraft(publicationOwner,"announcement"),null);
+ assert.equal(actualEdit,1);
+ const tombstone=(await getDraft(publicationOwner,"announcement"))!;
+ assert.equal(tombstone.step,"published");assert.deepEqual(tombstone.data,{noticeEditRevisionTombstone:true});
  await invokeNotice("notice:owner:apply:"+editDraft.revision);
  assert.equal(actualEdit,1);
+ await invokeNotice("notice:owner:edit:"+secondNoticeId);
+ const reopened=(await getDraft(publicationOwner,"announcement"))!;
+ assert.ok(reopened.revision>editDraft.revision);
+ await invokeNotice("notice:owner:apply:"+editDraft.revision);
+ assert.equal(actualEdit,1);
+ await invokeNotice("post:announce:cancel:"+reopened.revision);
  assert.deepEqual((await loadPublishedNotice(publicationOwner,secondNoticeId)).ids,[90002,91002]);
  assert.ok(privateRows.at(-1).flat().some((x:any)=>x.text==="✏️ 編集"));
  console.log("GAYBBS_DB_NOTICE_EDIT_CALLBACK_BACK_CANCEL_APPLY=PASS");
