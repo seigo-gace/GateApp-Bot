@@ -61,7 +61,7 @@ test("first receive shortens only initial idle poll and preserves updates",async
  const seen:any[]=[];
  const server=http.createServer((req,res)=>{
   let b="";req.on("data",c=>b+=c);req.on("end",()=>{
-   seen.push(JSON.parse(b));res.end(JSON.stringify({ok:true,result:[{update_id:77}]}));
+   seen.push(JSON.parse(b));res.end(JSON.stringify({ok:true,result:[{update_id:seen.length===1?77:78}]}));
   });
  });
  server.listen(0,"127.0.0.1");await once(server,"listening");
@@ -73,7 +73,7 @@ test("first receive shortens only initial idle poll and preserves updates",async
   const first={offset:42,timeout:50,allowed_updates:["message"]};
   assert.deepEqual(await fake.callApi("getUpdates",first),[{update_id:77}]);
   assert.equal(first.timeout,50);
-  assert.deepEqual(await fake.callApi("getUpdates",{...first,offset:78}),[{update_id:77}]);
+  assert.deepEqual(await fake.callApi("getUpdates",{...first,offset:78}),[{update_id:78}]);
   assert.deepEqual(seen,[{...first,timeout:5},{...first,offset:78}]);
   assert.equal(ready,1);
  }finally{await new Promise<void>(resolve=>server.close(()=>resolve()));}
@@ -83,7 +83,8 @@ test("malformed update batches are refused before dispatch and recover at the sa
  const invalid:unknown[]=[
   [null], [{}], [{update_id:"42"}], [{update_id:0}], [{update_id:42.5}],
   [{update_id:Number.MAX_SAFE_INTEGER}], [{update_id:43},{update_id:43}],
-  [{update_id:44},{update_id:43}]
+  [{update_id:44},{update_id:43}],
+  [{update_id:41}], [{update_id:41},{update_id:42}]
  ];
  const seen:unknown[]=[];
  const valid=[{update_id:42,message:{message_id:1}},{update_id:45,message:{message_id:2}}];
@@ -100,13 +101,13 @@ test("malformed update batches are refused before dispatch and recover at the sa
  const status=installPollingTransport(fake as any,"LOCAL_TEST",request,()=>{ready++;});
  try{
   const payload={offset:42,timeout:0,allowed_updates:["message"]};
-  for(let i=1;i<=8;i++){
+  for(let i=1;i<=10;i++){
    await assert.rejects(fake.callApi("getUpdates",payload),{name:"FetchError"});
    assert.equal(status().consecutiveFailures,i);assert.equal(ready,0);
   }
   assert.deepEqual(await fake.callApi("getUpdates",payload),valid);
   assert.equal(status().consecutiveFailures,0);assert.equal(ready,1);
-  assert.deepEqual(seen,Array.from({length:9},()=>payload));
+  assert.deepEqual(seen,Array.from({length:11},()=>payload));
  }finally{await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
 

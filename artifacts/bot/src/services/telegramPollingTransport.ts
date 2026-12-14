@@ -57,7 +57,10 @@ export function pollApiRequest(token:string,method:PollMethod,payload:Record<str
       // using the final update_id and concurrent handlers share that identity.
       if(method==="getUpdates"){
        if(!Array.isArray(j.result)){transportError();return;}
-       let previous=0;
+       // The requested offset is the first eligible update, not merely a hint.
+       // Reject stale batches before Telegraf can dispatch or rewind its offset.
+       const offset=typeof payload.offset==="number"&&Number.isSafeInteger(payload.offset)?payload.offset:0;
+       let previous=Math.max(0,offset-1);
        for(const update of j.result){
         const id=update?.update_id;
         if(!Number.isSafeInteger(id)||id<=previous||id>=Number.MAX_SAFE_INTEGER){
