@@ -27,7 +27,7 @@ import {archiveNextTerminalAnnouncement} from "../src/services/announcementArchi
 import {currentDmTextOwner} from "../src/services/dmInputOwner.js";
 import {claimDelivery,markDeliveryUnknown} from "../src/services/postingDelivery.js";
 import {makeNoticeApplicationLink,makeApplicationLink} from "../src/services/applicationLinks.js";
-import {isNoticeApplicationLink} from "../src/bot/noticeInteractions.js";
+import {isNoticeApplicationLink,registerNoticeInteractionHandlers} from "../src/bot/noticeInteractions.js";
 import {registerStartlessNavigationHandlers} from "../src/bot/startlessNavigationHandlers.js";
 import {activateMenuOrigin} from "../src/services/menuOriginRepository.js";
 import {tokenHash} from "../src/services/menuOrigin.js";
@@ -1037,6 +1037,28 @@ try{
  await invokeNotice("post:announce:cancel:"+reopened.revision);
  assert.deepEqual((await loadPublishedNotice(publicationOwner,secondNoticeId)).ids,[90002,91002]);
  assert.ok(privateRows.at(-1).flat().some((x:any)=>x.text==="✏️ 編集"));
+ // Cross-editor DM routing: actual notice handler must not forward text
+ // belonging to a newer announcement editor, even when its DM session exists.
+ const dmOwner=publicationOwner+10;
+ const otherDraft=await beginDraft(dmOwner,"announcement","awaiting_text",{kind:"announcement",editField:"title"});
+ await pool.query("UPDATE public_post_drafts SET updated_at=NOW()-INTERVAL '5 minutes' WHERE owner_user_id=$1",[dmOwner]);
+ await pool.query("INSERT INTO notice_dm_sessions(owner_user_id,announcement_id,recipient_user_id,scope,screen_message_id,expires_at) VALUES($1,$2,$3,'individual',222,NOW()+INTERVAL '30 minutes')",[dmOwner,secondNoticeId,publicationOwner]);
+ assert.equal(await currentDmTextOwner(dmOwner),"notice_dm");
+ await activatePostDraft(dmOwner,"announcement",otherDraft.revision);
+ assert.equal(await currentDmTextOwner(dmOwner),"announcement");
+ let noticeTextHandler:Function|undefined;
+ registerNoticeInteractionHandlers({action(){},on(event:string,handler:Function){if(event==="text")noticeTextHandler=handler;}} as any);
+ assert.ok(noticeTextHandler);
+ let passed=0;
+ await noticeTextHandler({chat:{type:"private",id:dmOwner},from:{id:dmOwner},message:{text:"unrelated editor title",message_id:555},telegram:{
+  sendMessage:async()=>{throw Error("STALE_NOTICE_DM_MUST_NOT_SEND");},deleteMessage:async()=>{throw Error("STALE_NOTICE_DM_MUST_NOT_DELETE");}
+ }},async()=>{passed++;});
+ assert.equal(passed,1);
+ assert.deepEqual(await getDraft(dmOwner,"announcement"),otherDraft);
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM notice_direct_messages WHERE sender_user_id=$1",[dmOwner])).rows[0].n,0);
+ await pool.query("UPDATE notice_dm_sessions SET updated_at=NOW(),expires_at=NOW()-INTERVAL '1 second' WHERE owner_user_id=$1",[dmOwner]);
+ assert.equal(await currentDmTextOwner(dmOwner),"announcement");
+ console.log("GAYBBS_DB_NOTICE_DM_OWNER_ISOLATION=PASS");
  console.log("GAYBBS_DB_NOTICE_EDIT_CALLBACK_BACK_CANCEL_APPLY=PASS");
  console.log("GAYBBS_DB_NOTICE_EDIT_SAME_ORIGINAL_RECEIPT=PASS");
  }

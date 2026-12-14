@@ -3,7 +3,7 @@
  * Stale drafts remain available for explicit resumption but never steal input.
  */
 import {pool} from "../db/index.js";
-export type DmTextOwner="profile"|"room"|"announcement"|"link"|"room_host"|"room_application"|"bug_report"|"search"|"help";
+export type DmTextOwner="profile"|"room"|"announcement"|"link"|"room_host"|"room_application"|"bug_report"|"search"|"help"|"notice_dm";
 export async function currentDmTextOwner(userId:number):Promise<DmTextOwner|null>{
  if(!Number.isSafeInteger(userId)||userId<=0)throw new Error("DM_USER_INVALID");
  const result=await pool.query(
@@ -22,6 +22,9 @@ export async function currentDmTextOwner(userId:number):Promise<DmTextOwner|null
      UNION ALL
      SELECT 'help'::text,updated_at,7 AS priority
        FROM gaybbs_help_sessions WHERE owner_user_id=$1
+     UNION ALL
+     SELECT 'notice_dm'::text,updated_at,8 AS priority
+       FROM notice_dm_sessions WHERE owner_user_id=$1 AND expires_at>NOW() AND screen_message_id IS NOT NULL
      UNION ALL
      SELECT 'room_application'::text AS module,created_at AS updated_at,4 AS priority
        FROM announcement_application_sessions
