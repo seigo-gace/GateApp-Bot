@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import uuid
 from userbot_gaybbs_navigation_smoke import TAG_CASES
+from userbot_gaybbs_public_acceptance import PUBLIC_CASES, REQUIRED_STEPS as PUBLIC_REQUIRED
 
 ROOT=Path(__file__).resolve().parents[1]
 PRIVATE_ACTIONS=(
@@ -26,7 +27,8 @@ PRIVATE_ACTIONS=(
 )
 FIXTURE_ACTIONS=("gaybbs_profile_fixture_smoke",)+tuple(
     "gaybbs_"+case+"_smoke" for case in sorted(TAG_CASES))
-ALL_ACTIONS=PRIVATE_ACTIONS+FIXTURE_ACTIONS
+PUBLIC_ACTIONS=tuple("gaybbs_public_"+k+"_smoke" for k in sorted(PUBLIC_CASES))
+ALL_ACTIONS=PRIVATE_ACTIONS+FIXTURE_ACTIONS+PUBLIC_ACTIONS
 REQUIRED={
     "gaybbs_help_navigation_smoke": {"menu_exact_11","help_home","help_back_posting"} |
         {"help_"+s for s in ("profile","room","announcement","link","search")} |
@@ -68,6 +70,9 @@ def valid_result(action,result):
     if action=="gaybbs_notice_private_smoke":
         return result.get("published") is False and REQUIRED[action]<=steps and bool(
             {"initial_input_deleted","existing_fixture_resumed"}&steps)
+    if action in PUBLIC_ACTIONS:
+        case=action.removeprefix("gaybbs_public_").removesuffix("_smoke")
+        return result.get("published") is True and result.get("same_original_messages") is True and result.get("destination_count")=={"profile":3,"room":2,"notice":1,"recruit":1}[case] and PUBLIC_REQUIRED[case]<=steps
     if result.get("no_public_post") is not True:return False
     if action in REQUIRED:
         if not REQUIRED[action]<=steps:return False
@@ -113,7 +118,7 @@ def safe_error(result):
     return value if isinstance(value,str) and re.fullmatch(r"[A-Z0-9_]{1,128}",value) else "TEST_RESULT_INVALID"
 
 async def execute(actions,invoke,check,record):
-    if not actions or len(set(actions))!=len(actions) or any(a not in ALL_ACTIONS for a in actions):
+    if not actions or len(set(actions))!=len(actions) or any(a not in ALL_ACTIONS for a in actions) or (any(a in PUBLIC_ACTIONS for a in actions) and len(actions)!=1):
         raise ValueError("ACTION_SCOPE_INVALID")
     report={a:{"status":"NOT_RUN"} for a in actions}
     record(report)
@@ -172,12 +177,12 @@ def main():
     if actual!=a.bundle_sha256:raise RuntimeError("BUNDLE_ID_MISMATCH")
     # Refuse a stale/mixed verification runtime source, not only a stale Bot.
     names=("scripts/userbot_gaybbs_acceptance.py","scripts/userbot_gaybbs_navigation_smoke.py","scripts/userbot_resident_ipc.py",
-           "scripts/userbot_test_client.py","scripts/userbot_notice_rich_smoke.py","scripts/userbot_room_smoke.py")
+           "scripts/userbot_test_client.py","scripts/userbot_notice_rich_smoke.py","scripts/userbot_room_smoke.py","scripts/userbot_gaybbs_public_acceptance.py","scripts/userbot_topic_entry_audit.py")
     for name in names:
         original=subprocess.check_output(["git","show",a.source_sha+":"+name],cwd=ROOT,timeout=15)
         if (ROOT/name).read_bytes()!=original:raise RuntimeError("TEST_SOURCE_ID_MISMATCH")
     from userbot_test_client import invoke
-    actions=(a.case,) if a.case else {"private":PRIVATE_ACTIONS,"fixture":FIXTURE_ACTIONS,"all":ALL_ACTIONS}[a.suite]
+    actions=(a.case,) if a.case else {"private":PRIVATE_ACTIONS,"fixture":FIXTURE_ACTIONS,"all":PRIVATE_ACTIONS+FIXTURE_ACTIONS}[a.suite]
     directory=ROOT/"deploy/state/gaybbs-userbot-acceptance"
     directory.mkdir(mode=0o700,parents=True,exist_ok=True)
     if directory.is_symlink() or directory.stat().st_uid!=os.getuid() or stat.S_IMODE(directory.stat().st_mode)!=0o700:raise RuntimeError("EVIDENCE_DIRECTORY_INVALID")

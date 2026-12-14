@@ -19,7 +19,7 @@ class RunnerTests(unittest.TestCase):
         ipc.assert_awaited_once_with("health")
     def test_postflight_mismatch_is_not_pass_and_blocks_next(self):
         a,b="bot_start_menu","help_button_burst_smoke"
-        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":35}
+        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":39}
         menu={"status":"PASS","action":a,"menu_matches_contract":True,"row_sizes":[3,2,2,3,1]}
         ipc=AsyncMock(side_effect=[good,good,menu,{**good,"account_fingerprint":"b"*16}])
         report=asyncio.run(execute([a,b],ipc,lambda:(1,2),lambda _:None))
@@ -27,7 +27,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(report[b]["status"],"BLOCKED")
     def test_verified_case_is_pass_and_failure_is_not_retried(self):
         a,b,c="bot_start_menu","help_button_burst_smoke","gaybbs_help_navigation_smoke"
-        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":35}
+        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":39}
         menu={"status":"PASS","action":a,"menu_matches_contract":True,"row_sizes":[3,2,2,3,1]}
         ipc=AsyncMock(side_effect=[good,good,menu,good,good,{"status":"FAIL","action":b,"error":"TEST_FAILED"},good])
         receipts=[]

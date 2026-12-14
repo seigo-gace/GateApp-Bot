@@ -22,3 +22,6 @@
 
 ## 一括実行・証拠の所有
 既存Userbotの固定actionだけを `scripts/userbot_gaybbs_acceptance.py` で順次実行する。指定Source・実稼働Bundle SHA、同一アカウント、認証、サービスのactive/enabled/linger・セッションのメタデータを確認し、各試験の必須実行stepが不足ならFAIL。各actionの開始と終端を既存Project内のprivate `deploy/state/gaybbs-userbot-acceptance` に保存。認証情報・アカウントID・生メッセージは保存しない。途中失敗の自動再実行や次の書込み試験への進行を禁止。個別caseで失敗解消後に再実行できる。全体試験は新規の公開投稿・承認・支払を含まないため、公開系の既存専用試験と端末実機試験は別受入。
+
+## 公開・編集の実受入（追加）
+個別の固定action gaybbs_public_{recruit,profile,room,notice}_smoke を追加。現物の公開入口、専用テスト原本、所有者確認、実公開先のTelegramメッセージ、元message_idへの編集反映・重複なしを評価する。プロフィール3掲示板、ROOM2公開先、募集・告知1公開先を分離。公開は個別実行だけ。既存Owner/Hostで承認済みの試験対象を deploy/state/gaybbs-public-acceptance-scope.json（0600、短期、一意run_id、実入口chat/thread/messageおよび対象chat/thread）で固定する。公開効果の直前に同run_idの一回限りclaimを永続化し、不明結果の再送を禁止する。通常の利用者データの上書きは禁止。告知の公開後編集入口は現行Sourceにないため未達として検出する。公開後の製品実装を完成させない限り当該ケースはPASSにならない。今回の追加は試験Sourceのみ。実機未実行。

@@ -312,11 +312,14 @@ async def profile_fixture_case(f):
     candidates=[b for row in f.screen.buttons for b in row if
                 isinstance(getattr(b,"data",None),bytes) and re.fullmatch(p,b.data)]
     if len(candidates)!=1:raise RuntimeError("PROFILE_POSITION_MISSING")
-    await f.click(candidates[0].text,p,lambda m:"ポジションを選択" in body(m),"profile_fixture_position")
+    await f.click(candidates[0].text,p,lambda m:"ポジションを選んでください" in body(m),"profile_fixture_position")
     # Mandatory single selection: every observed candidate must become selected.
     vals=[x.removeprefix("▫️ ").removeprefix("✅ ") for x in labels(f.screen)
           if x.startswith(("▫️ ","✅ ")) and x!="✅ 保存"]
     if len(vals)!=7:raise RuntimeError("POSITION_COUNT_MISMATCH")
+    # The mandatory selector cannot deselect its current item. Exercise it
+    # by moving the already-selected item to the end, so each click changes state.
+    vals.sort(key=lambda value: "✅ "+value in labels(f.screen))
     for i,value in enumerate(vals):
         label=next(x for x in labels(f.screen) if x in ("▫️ "+value,"✅ "+value))
         await f.click(label,rb"pc:[1-9][0-9]*:pick:[0-9]+",
