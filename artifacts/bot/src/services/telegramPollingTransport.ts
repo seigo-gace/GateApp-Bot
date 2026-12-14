@@ -88,10 +88,11 @@ export function installPollingTransport(telegram:Telegram,token:string,request:R
  telegram.callApi=(async(method:string,payload:Record<string,unknown>,options?:{signal?:Signal})=>{
   if(method!=="getUpdates"&&method!=="deleteWebhook")return original(method,payload,options);
   let result:unknown;
-  // First receive confirms readiness without waiting a full idle long poll.
-  // Retain the exact offset and allowed updates; steady-state timeout is unchanged.
+  // Confirm initial readiness and recovery with a short receive. Telegraf
+  // owns retries/backoff (including 429), and keeps the original offset.
+  // A healthy empty response proves recovery without another 50s idle wait.
   const firstTimeout=Number(payload.timeout);
-  const actual=method==="getUpdates"&&!ready&&Number.isFinite(firstTimeout)&&firstTimeout>5
+  const actual=method==="getUpdates"&&(!ready||consecutiveFailures>0)&&Number.isFinite(firstTimeout)&&firstTimeout>5
     ?{...payload,timeout:5}:payload;
   try{result=await pollApiRequest(token,method,actual,options?.signal,request);}
   catch(error){
