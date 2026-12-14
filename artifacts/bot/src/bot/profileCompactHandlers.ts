@@ -23,6 +23,7 @@ import {startCompactRecruitmentEditor} from "./recruitmentHandlers.js";
 import {startRoomEditor} from "./postingHandlers.js";
 import {resumeApplicationEditor} from "./applicationHandlers.js";
 import {currentDmTextOwner} from "../services/dmInputOwner.js";
+import {appearanceKeyboard,appearanceText} from "../services/profileAppearancePanel.js";
 import {showWizardScreen,removeUserWizardInput} from "../services/dmWizardScreen.js";
 import {editMessageToDmPostingMenu} from "../services/dmPostingMenuRestore.js";
 import type {ProfileDraft} from "../services/profileRepository.js";
@@ -499,12 +500,7 @@ export function registerCompactProfileHandlers(bot:Telegraf):void{
    const next=await profiles.putDraft(ctx.from.id,"appearance",d.data,r);
    await ctx.answerCbQuery().catch(()=>console.warn("[PROFILE_APPEARANCE_ACK_FAILED]"));
    // Existing appearance handler owns the adopted hair/body/area screens.
-   await ctx.editMessageText("容姿・エリアは既存のプロフィール項目で設定できます。",Markup.inlineKeyboard([[
-    button("髪型","pf:ap:"+next.revision+":open:h"),
-    button("体型","pf:ap:"+next.revision+":open:b"),
-    button("エリア","pf:ap:"+next.revision+":area"),
-    button("↩ 戻る","pf:ap:"+next.revision+":back"),
-   ],[button("保存","pf:section:"+next.revision+":save","success")]]));
+   await ctx.editMessageText(appearanceText(next.data),appearanceKeyboard(next.revision));
    return;
   }
   if(action==="media"){

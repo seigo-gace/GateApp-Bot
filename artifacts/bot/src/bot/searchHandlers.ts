@@ -137,7 +137,7 @@ export function registerSearchHandlers(bot:Telegraf){
   await ctx.answerCbQuery();
   if(op==="keyword"){
    const next=await updateSearch(ctx.from.id,rev,"keyword",s.filters);
-   await show(ctx.telegram,ctx.from.id,next,"検索キーワードを1通で送ってください。（80文字以内）",
+   await show(ctx.telegram,ctx.from.id,next,"画面下の通常のメッセージ入力欄に検索したい言葉を入力し、1通で送信してください。（80文字以内）\n例：映画\n送信すると検索条件に反映されます。",
     [[button("↩ 戻る",`search:back:${next.revision}`)]]);
   }else if(op==="filter"){const next=await updateSearch(ctx.from.id,rev,"filter",s.filters);await filter(ctx.telegram,ctx.from.id,next);}
   else if(op==="clear"){const next=await updateSearch(ctx.from.id,rev,"home",initialSearchFilters());await home(ctx.telegram,ctx.from.id,next);}
@@ -192,7 +192,7 @@ export function registerSearchHandlers(bot:Telegraf){
   const next=await updateSearch(ctx.from.id,rev,"age",s.filters);
   await ctx.answerCbQuery();
   await show(ctx.telegram,ctx.from.id,next,
-   summary(next)+"\n\n年齢を 18-49 のように範囲で、または35のように1値で入力してください。（18〜89）",
+   summary(next)+"\n\n画面下の通常のメッセージ入力欄に年齢を入力して1通で送信してください。例：18-49（範囲）または35（1つの年齢）。18〜89歳の範囲で指定できます。",
    [[button("年齢条件を解除",`search:ageclear:${next.revision}`),
      button("↩ 戻る",`search:filter:${next.revision}`)]]);
  });

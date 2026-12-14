@@ -891,3 +891,17 @@ test("stale appearance Back refreshes committed compact state without repeating 
  assert.equal(exits,1);
  assert.equal(f.draft.revision,committed);
 });
+
+test("production appearance Back migrates a legacy draft to the current compact editor",async()=>{
+ let restored=false;
+ const f=fixture(async(_ctx,d,save)=>{
+  assert.equal(save,false);
+  assert.equal(d.data.compactOrigin,"profile");
+  assert.equal(d.data.hair,"短髪");
+  restored=true;
+ });
+ await f.repo.putDraft(4321,"appearance",{screenMessageId:99,hair:"短髪"});
+ await f.action(appearanceBack,[String(f.draft.revision)]);
+ assert.ok(restored);
+ assert.equal(f.saves,0);
+});

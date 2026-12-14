@@ -675,8 +675,11 @@ export function registerProfileHandlers(
       return;
     }
     const toSummary=draft.step==="hair"||draft.step==="body";
-    if(!toSummary&&draft.data.compactOrigin&&compactSectionExit){
-      await compactSectionExit(ctx,draft,false);return;
+    if(!toSummary&&compactSectionExit){
+      // Production uses the latest compact editor even for a legacy draft.
+      // Preserve the draft, not the retired overview layout.
+      const current=draft.data.compactOrigin?draft:{...draft,data:{...draft.data,compactOrigin:"profile" as const}};
+      await compactSectionExit(ctx,current,false);return;
     }
     const updated=await repo.putDraft(ctx.from.id,toSummary?"appearance":"preview",
       draft.data,draft.revision);

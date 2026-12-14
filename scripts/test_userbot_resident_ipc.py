@@ -807,3 +807,19 @@ class CurrentNoticeAndCreatorContractTests(unittest.TestCase):
         m=SimpleNamespace(buttons=[[wrong,good]])
         self.assertIs(cb(m,b"pk:home"),good)
         self.assertIsNone(cb(m,b"pk:cancel"))
+
+class GaybbsSearchNavigationDispatchTests(unittest.TestCase):
+    def test_only_allowlisted_private_search_smoke_is_dispatched(self):
+        from unittest.mock import AsyncMock
+        with patch("userbot_gaybbs_navigation_smoke.run",new=AsyncMock(return_value={"status":"PASS","steps":["fixture"]})) as run:
+            result=asyncio.run(process_request(MockClient(),{"request_id":"search-private-ci","action":"gaybbs_search_navigation_smoke"}))
+            self.assertEqual(result["action"],"gaybbs_search_navigation_smoke")
+            self.assertEqual(result["status"],"PASS")
+            run.assert_awaited_once()
+    def test_health_fingerprint_is_stable_and_not_plain_id(self):
+        c=MockClient()
+        a=asyncio.run(process_request(c,{"request_id":"health-a","action":"health"}))
+        b=asyncio.run(process_request(c,{"request_id":"health-b","action":"health"}))
+        self.assertRegex(a["account_fingerprint"],r"^[a-f0-9]{16}$")
+        self.assertEqual(a["account_fingerprint"],b["account_fingerprint"])
+        self.assertNotIn("12345",a["account_fingerprint"])
