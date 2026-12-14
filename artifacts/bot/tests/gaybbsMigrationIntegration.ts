@@ -1018,8 +1018,8 @@ try{
  await invokeNotice("notice:owner:edit:"+secondNoticeId);
  editDraft=(await getDraft(publicationOwner,"announcement"))!;
  // The existing title receiver uses updateDraft after actual text input.
- const prepared=await pool.query("UPDATE public_post_drafts SET data=jsonb_set(data,'{title}',to_jsonb($2::text),true) WHERE owner_user_id=$1 AND module='announcement' RETURNING revision",[publicationOwner,"CI edited through callback"]);
- assert.equal(Number(prepared.rows[0].revision),editDraft.revision);
+ const preparedNoticeEdit=await pool.query("UPDATE public_post_drafts SET data=jsonb_set(data,'{title}',to_jsonb($2::text),true) WHERE owner_user_id=$1 AND module='announcement' RETURNING revision",[publicationOwner,"CI edited through callback"]);
+ assert.equal(Number(preparedNoticeEdit.rows[0].revision),editDraft.revision);
  await invokeNotice("notice:owner:apply:"+editDraft.revision,999);
  assert.equal(actualEdit,0);
  await invokeNotice("notice:owner:apply:"+editDraft.revision);
