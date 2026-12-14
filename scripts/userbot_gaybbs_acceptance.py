@@ -15,7 +15,7 @@ import stat
 import subprocess
 import tempfile
 import uuid
-from userbot_gaybbs_navigation_smoke import TAG_CASES,CHOICE_CASES,choice_required
+from userbot_gaybbs_navigation_smoke import TAG_CASES,CHOICE_CASES,HELP_OPEN_CASES,choice_required
 from userbot_gaybbs_public_acceptance import PUBLIC_CASES, REQUIRED_STEPS as PUBLIC_REQUIRED
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -29,7 +29,8 @@ FIXTURE_ACTIONS=("gaybbs_profile_fixture_smoke",)+tuple(
     "gaybbs_"+case+"_smoke" for case in sorted(TAG_CASES|CHOICE_CASES))
 PUBLIC_ACTIONS=tuple("gaybbs_public_"+k+"_smoke" for k in sorted(PUBLIC_CASES))
 EXISTING_ACTIONS=tuple("gaybbs_existing_"+k+"_smoke" for k in ("room","link_text","link_photo","link_video","link_rich","bug_report"))
-ALL_ACTIONS=PRIVATE_ACTIONS+FIXTURE_ACTIONS+PUBLIC_ACTIONS+EXISTING_ACTIONS
+HELP_OPEN_ACTIONS=tuple("gaybbs_"+k+"_smoke" for k in sorted(HELP_OPEN_CASES))
+ALL_ACTIONS=PRIVATE_ACTIONS+FIXTURE_ACTIONS+PUBLIC_ACTIONS+EXISTING_ACTIONS+HELP_OPEN_ACTIONS
 REQUIRED={
     "gaybbs_help_navigation_smoke": {"menu_exact_11","help_home","help_back_posting"} |
         {"help_"+s for s in ("profile","room","announcement","link","search")} |
@@ -92,6 +93,7 @@ def valid_result(action,result):
             return "profile_fixture_resumed" in steps or {"profile_fixture_input","profile_fixture_input_input_deleted"}<=steps
         return True
     case=action.removeprefix("gaybbs_").removesuffix("_smoke")
+    if case in HELP_OPEN_CASES:return {"menu_exact_11","help_open_home","help_open_detail","help_open_actual_destination","help_open_previous_screen_retired"}<=steps
     if case in CHOICE_CASES:return choice_required(case)<=steps
     if case not in TAG_CASES:return False
     _,_,_,cat,page=case.split("_")
@@ -129,7 +131,7 @@ def safe_error(result):
     return value if isinstance(value,str) and re.fullmatch(r"[A-Z0-9_]{1,128}",value) else "TEST_RESULT_INVALID"
 
 async def execute(actions,invoke,check,record):
-    if not actions or len(set(actions))!=len(actions) or any(a not in ALL_ACTIONS for a in actions) or (any(a in PUBLIC_ACTIONS+EXISTING_ACTIONS for a in actions) and len(actions)!=1):
+    if not actions or len(set(actions))!=len(actions) or any(a not in ALL_ACTIONS for a in actions) or (any(a in PUBLIC_ACTIONS+EXISTING_ACTIONS+HELP_OPEN_ACTIONS for a in actions) and len(actions)!=1):
         raise ValueError("ACTION_SCOPE_INVALID")
     report={a:{"status":"NOT_RUN"} for a in actions}
     record(report)

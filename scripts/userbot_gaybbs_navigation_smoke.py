@@ -35,7 +35,8 @@ AREA_VALUES={
 }
 AREA_CASES=tuple("profile_area_"+str(i) for i in range(len(AREA_VALUES)))
 CHOICE_CASES=frozenset(("profile_appearance_h","profile_appearance_b")+AREA_CASES)
-CASES=frozenset(("help","search","profile","utilities","recruit","profile_fixture"))|TAG_CASES|CHOICE_CASES
+HELP_OPEN_CASES=frozenset("help_open_"+key for key in ("profile","room","announcement","link","search"))
+CASES=frozenset(("help","search","profile","utilities","recruit","profile_fixture"))|TAG_CASES|CHOICE_CASES|HELP_OPEN_CASES
 TEST_TITLE="E2E動作検証（未投稿）"
 TEST_PROFILE_TITLE="E2E専用プロフィール（非公開）"
 
@@ -161,6 +162,35 @@ async def help_case(f):
         callback(f.screen,"▶ この機能を開く",rb"help:open:[1-9][0-9]*:"+key.encode())
         await f.click("↩ 操作説明へ戻る",rb"help:home:[1-9][0-9]*",home,"help_back_"+key)
     await f.click("戻る",rb"help:back:[1-9][0-9]*",lambda m:rows(m)==EXPECTED_MENU,"help_back_posting")
+
+async def help_open_case(f,case):
+    key=case.removeprefix("help_open_")
+    name,heading={
+        "profile":("プロフ","プロフ｜"),"room":("Room+募集","募集+Room｜"),
+        "announcement":("告知/予告","告知/予告｜"),
+        "link":("🔗ボタン作成","ボタン作成｜"),"search":("検索/フィルター","検索/フィルター｜"),
+    }[key]
+    home=lambda m:rows(m)==HELP_ROWS and "知りたい機能" in body(m)
+    await f.click("操作説明",rb"dm:help",home,"help_open_home")
+    await f.click(name,rb"help:topic:[1-9][0-9]*:"+key.encode(),
+                  lambda m:rows(m)==HELP_DETAIL and heading in body(m),"help_open_detail")
+    def target(m):
+        # Fixed initial/editor layouts from the adopted production source.
+        # Unexpected resumed state must not be treated as another feature.
+        if key=="profile":
+            return sizes(m) in ([3,2,2,2],[3,2,2,2,1]) and "プロフィール｜相手募集と共通入力" in body(m)
+        if key=="room":
+            return rows(m)==[["Room作成","Room持ち込み"],["キャンセル"]]
+        if key=="announcement":
+            return rows(m)==[["キャンセル"]] and "1行目：タイトル" in body(m) and "2行目：説明" in body(m)
+        if key=="link":
+            return rows(m)==[["キャンセル"]] and "🔗ボタンを作成する上で一緒に投稿" in body(m)
+        return sizes(m)==SEARCH_HOME and "🎛 詳細フィルター" in labels(m)
+    previous=f.screen.id
+    await f.click("▶ この機能を開く",rb"help:open:[1-9][0-9]*:"+key.encode(),target,"help_open_actual_destination")
+    # Flow.wait already checked the earlier Bot screen is either updated or
+    # absent, so a duplicate/old help screen cannot be counted as success.
+    f.steps.append("help_open_previous_screen_retired")
 
 async def search_case(f):
     home=lambda m:sizes(m)==SEARCH_HOME and "🎛 詳細フィルター" in labels(m)
@@ -491,6 +521,8 @@ async def run(client:Any,case="search"):
             await profile_tag_case(f,case)
         elif case in CHOICE_CASES:
             await profile_choice_case(f,case)
+        elif case in HELP_OPEN_CASES:
+            await help_open_case(f,case)
         else:
             await {"help":help_case,"search":search_case,"profile":profile_case,"utilities":utilities_case,
                    "recruit":recruit_case,"profile_fixture":profile_fixture_case}[case](f)

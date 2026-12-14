@@ -19,7 +19,7 @@ class RunnerTests(unittest.TestCase):
         ipc.assert_awaited_once_with("health")
     def test_postflight_mismatch_is_not_pass_and_blocks_next(self):
         a,b="bot_start_menu","help_button_burst_smoke"
-        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":60}
+        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":65}
         menu={"status":"PASS","action":a,"menu_matches_contract":True,"row_sizes":[3,2,2,3,1]}
         ipc=AsyncMock(side_effect=[good,good,menu,{**good,"account_fingerprint":"b"*16}])
         report=asyncio.run(execute([a,b],ipc,lambda:(1,2),lambda _:None))
@@ -27,7 +27,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(report[b]["status"],"BLOCKED")
     def test_verified_case_is_pass_and_failure_is_not_retried(self):
         a,b,c="bot_start_menu","help_button_burst_smoke","gaybbs_help_navigation_smoke"
-        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":60}
+        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":65}
         menu={"status":"PASS","action":a,"menu_matches_contract":True,"row_sizes":[3,2,2,3,1]}
         ipc=AsyncMock(side_effect=[good,good,menu,good,good,{"status":"FAIL","action":b,"error":"TEST_FAILED"},good])
         receipts=[]
@@ -68,3 +68,14 @@ class CompleteChoiceTests(unittest.TestCase):
             self.assertTrue(valid_result(action,r),case)
             r["steps"].remove("choice_clear_0")
             self.assertFalse(valid_result(action,r),case)
+
+class HelpActualNavigationTests(unittest.TestCase):
+    def test_help_actual_open_not_only_callback_observed(self):
+        from userbot_gaybbs_navigation_smoke import HELP_OPEN_CASES
+        self.assertEqual(len(HELP_OPEN_CASES),5)
+        for case in HELP_OPEN_CASES:
+            action="gaybbs_"+case+"_smoke"
+            result={"status":"PASS","action":action,"no_public_post":True,"steps":["menu_exact_11","help_open_home","help_open_detail","help_open_actual_destination","help_open_previous_screen_retired"]}
+            self.assertTrue(valid_result(action,result))
+            result["steps"].remove("help_open_actual_destination")
+            self.assertFalse(valid_result(action,result))
