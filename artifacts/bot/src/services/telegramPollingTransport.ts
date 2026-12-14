@@ -53,7 +53,19 @@ export function pollApiRequest(token:string,method:PollMethod,payload:Record<str
        finish(new TelegramError({error_code:code,description:"Telegram polling API error",
         ...(Number.isFinite(retry)&&retry>0?{parameters:{retry_after:retry}}:{})}));return;
       }
-      if(method==="getUpdates"&&!Array.isArray(j.result)){transportError();return;}
+      // Never pass an invalid batch to Telegraf: it advances the offset
+      // using the final update_id and concurrent handlers share that identity.
+      if(method==="getUpdates"){
+       if(!Array.isArray(j.result)){transportError();return;}
+       let previous=0;
+       for(const update of j.result){
+        const id=update?.update_id;
+        if(!Number.isSafeInteger(id)||id<=previous||id>=Number.MAX_SAFE_INTEGER){
+         transportError();return;
+        }
+        previous=id;
+       }
+      }
       if(method==="deleteWebhook"&&j.result!==true){transportError();return;}
       finish(null,j.result);
      }catch{transportError();}
