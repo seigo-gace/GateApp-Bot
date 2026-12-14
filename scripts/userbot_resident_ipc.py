@@ -70,7 +70,9 @@ async def process_request(client: Any, request: Any) -> dict[str, Any]:
         fingerprint = hashlib.sha256(_ACCOUNT_SALT + str(me.id).encode("ascii")).hexdigest()[:16]
         return {"request_id": request_id, "action": action, "authorized": True,
                 "connected": bool(client.is_connected()), "status": "PASS",
-                "account_fingerprint": fingerprint}
+                "account_fingerprint": fingerprint,
+                "gaybbs_acceptance_protocol": 1,
+                "gaybbs_action_count": sum(a.startswith("gaybbs_") for a in ACTIONS)}
     if action in ("spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"):
         from userbot_spoiler_acceptance import run
         return {"request_id": request_id, "action": action, **await run(client, action)}

@@ -104,6 +104,8 @@ async def health(invoke):
         raise RuntimeError("RESIDENT_HEALTH_NOT_VERIFIED")
     fp=r.get("account_fingerprint","")
     if not isinstance(fp,str) or not re.fullmatch("[a-f0-9]{16}",fp):raise RuntimeError("RESIDENT_IDENTITY_READBACK_MISSING")
+    if r.get("gaybbs_acceptance_protocol")!=1 or r.get("gaybbs_action_count")!=len(ALL_ACTIONS)-2:
+        raise RuntimeError("RESIDENT_ACCEPTANCE_VERSION_MISMATCH")
     return fp
 
 def safe_error(result):
