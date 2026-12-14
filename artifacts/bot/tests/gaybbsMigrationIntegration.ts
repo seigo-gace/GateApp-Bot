@@ -732,6 +732,13 @@ try{
  await activatePostDraft(resumedOwner,"announcement",oldNotice.revision);
  assert.equal(await currentDmTextOwner(resumedOwner),"announcement");
  assert.deepEqual(await getDraft(resumedOwner,"announcement"),oldNotice);
+ const oldLink=await beginDraft(resumedOwner,"link","awaiting_text",{linkStage:"button",text:"CI-only link draft",buttons:[]});
+ await pool.query("UPDATE public_post_drafts SET updated_at=NOW()-INTERVAL '5 minutes' WHERE owner_user_id=$1 AND module='link'",[resumedOwner]);
+ assert.equal(await currentDmTextOwner(resumedOwner),"announcement");
+ await activatePostDraft(resumedOwner,"link",oldLink.revision);
+ assert.equal(await currentDmTextOwner(resumedOwner),"link");
+ assert.deepEqual(await getDraft(resumedOwner,"link"),oldLink);
+ console.log("LINK_REENTRY_OWNER_AND_REVISION=PASS");
  await pool.query(
   `INSERT INTO room_host_sessions
     (owner_user_id,room_id,expected_revision,requested_action,expires_at,updated_at)

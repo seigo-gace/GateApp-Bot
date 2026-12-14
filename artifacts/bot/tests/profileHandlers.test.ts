@@ -14,6 +14,7 @@ function fixture(compactExit?: Parameters<typeof registerProfileHandlers>[3]) {
   let lastScreenId:number|null=null;
   const sent: any[] = [];
   let deleteInputFails = false;
+  let failAcknowledgement=false,failEdit=false;
   let postingMenuUrl:string|null="https://t.me/c/3847210571/501";
   const repo = {
     async getDraft() { return draft; },
@@ -62,8 +63,8 @@ function fixture(compactExit?: Parameters<typeof registerProfileHandlers>[3]) {
       },
       deleteMessage: async ()=>{sent.push(["input-delete",123]);if(deleteInputFails)throw Error("Telegram rejected deletion");},
       reply: async (...args: any[]) => { sent.push(["reply", ...args]); return {message_id: ++screenId}; },
-      editMessageText: async (...args: any[]) => { sent.push(["edit", ...args]); },
-      answerCbQuery: async (...args: any[]) => { sent.push(["answer", ...args]); },
+      editMessageText: async (...args: any[]) => { if(failEdit){failEdit=false;throw Error("TEST_EDIT_FAILED");}sent.push(["edit", ...args]); },
+      answerCbQuery: async (...args: any[]) => { if(failAcknowledgement){failAcknowledgement=false;throw Error("query is too old");}sent.push(["answer", ...args]); },
     };
   }
   const action = (key: string, values: string[] = []) => {
@@ -75,6 +76,8 @@ function fixture(compactExit?: Parameters<typeof registerProfileHandlers>[3]) {
   const start = () => handlers.get("command:profile")!(ctx());
   return {handlers, repo, ctx, sent, action, send, start,
     failDelete() {deleteInputFails=true;},
+    failNextAck(){failAcknowledgement=true;},
+    failNextEdit(){failEdit=true;},
     withoutMenu(){postingMenuUrl=null;},
     get draft() {return draft;},
     get profile() {return profile;},
@@ -829,4 +832,40 @@ test("compact appearance Back and Save delegate with the full draft and reject s
  await f.action(String.raw`^pf:section:(\d+):save$`,[String(d.revision)]);
  assert.deepEqual(calls,[{data,save:false},{data,save:true}]);
  assert.equal(f.saves,0,"legacy persistence must not run");
+});
+
+test("expired acknowledgement cannot strand the appearance screen at the old revision",async()=>{
+ const f=fixture();
+ await f.start();await f.send("ゼロ\n175 80 40");
+ await f.action(positionAction,[String(f.draft.revision),"5"]);
+ await f.action(overviewAction,[String(f.draft.revision),"appearance"]);
+ await f.action(appearanceOpen,[String(f.draft.revision),"h"]);
+ f.failNextAck();
+ await f.action(appearanceAction,[String(f.draft.revision),"h","1"]);
+ assert.equal(f.draft.data.hair,"短髪");
+ assert.equal(f.sent.at(-1)[0],"edit");
+ assert.ok(f.sent.at(-1)[2].reply_markup.inline_keyboard.flat().some((b:any)=>b.callback_data==="pf:ap:"+f.draft.revision+":back"));
+ f.failNextAck();
+ await f.action(appearanceBack,[String(f.draft.revision)]);
+ assert.equal(f.draft.step,"appearance");
+ assert.equal(f.sent.at(-1)[0],"edit");
+});
+test("failed appearance edit recovers old same-screen keyboard without repeating selection",async()=>{
+ const f=fixture();await f.start();await f.send("ゼロ\n175 80 40");
+ await f.action(positionAction,[String(f.draft.revision),"5"]);
+ await f.action(overviewAction,[String(f.draft.revision),"appearance"]);
+ await f.action(appearanceOpen,[String(f.draft.revision),"h"]);
+ const before=f.draft.revision;
+ f.failNextEdit();
+ await assert.rejects(f.action(appearanceAction,[String(before),"h","1"]),/TEST_EDIT_FAILED/);
+ const committed=f.draft.revision;
+ assert.equal(f.draft.data.hair,"短髪");
+ const stale=f.ctx();stale.callbackQuery.message.message_id=f.draft.data.screenMessageId;
+ stale.match=["",String(before),"h","1"];
+ await f.handlers.get("action:"+appearanceAction)!(stale);
+ assert.equal(f.draft.revision,committed);
+ assert.equal(f.draft.data.hair,"短髪");
+ assert.equal(f.sent.at(-1)[0],"edit");
+ await f.action(appearanceBack,[String(committed)]);
+ assert.equal(f.draft.step,"appearance");
 });

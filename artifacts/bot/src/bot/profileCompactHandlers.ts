@@ -64,6 +64,7 @@ function intro(d:ProfileDraft):string{
   "🪪 プロフィール｜相手募集と共通入力",
   "保存を確定すると、3グループの「みんなのプロフ」へ投稿・更新します。",
   "",
+  "画面下の通常のメッセージ入力欄に、改行して1通にまとめて入力し、送信してください。各行を別々に送らないでください。",
   "1行目：タイトル",
   "2行目：ニックネーム",
   "3行目：身長 体重 年齢",
@@ -75,7 +76,7 @@ function intro(d:ProfileDraft):string{
   "175 80 40",
   "趣味や好きなことを書きます。",
   "",
-  "ポジション・#Like・#Love・目的・場所はボタンで選択。",
+  "ポジション・#Like・#Love・目的・場所はボタンで選択。容姿/エリアの選択画面からは［戻る］でこの入力画面に戻れます。",
   "🖼️🎬 アルバムから写真・動画を合計5件まで登録できます。",
   "投稿や応募中に作成した場合も、元の募集・応募はそのまま残ります。",
  ];
@@ -340,7 +341,7 @@ export function registerCompactProfileHandlers(bot:Telegraf):void{
   if(!active(d,r)||d.step!=="compact"){await ctx.answerCbQuery("古い操作です");return;}
   const next=await profiles.putDraft(ctx.from.id,"compact_panel",{
    ...d.data,compactPanel:ctx.match[2] as Panel,compactCategory:null,compactPage:0},r);
-  await ctx.answerCbQuery();await render(ctx.telegram,ctx.from.id,next);
+  await ctx.answerCbQuery().catch(()=>console.warn("[PROFILE_NAVIGATION_ACK_FAILED]"));await render(ctx.telegram,ctx.from.id,next);
  });
  bot.action(/^pc:(\d+):cat:(\d+)$/,async ctx=>{
   if(ctx.chat?.type!=="private")return;
@@ -353,7 +354,7 @@ export function registerCompactProfileHandlers(bot:Telegraf):void{
   }
   const next=await profiles.putDraft(ctx.from.id,"compact_panel",{
    ...d.data,compactCategory:cat,compactPage:0},r);
-  await ctx.answerCbQuery();await render(ctx.telegram,ctx.from.id,next);
+  await ctx.answerCbQuery().catch(()=>console.warn("[PROFILE_NAVIGATION_ACK_FAILED]"));await render(ctx.telegram,ctx.from.id,next);
  });
  bot.action(/^pc:(\d+):page:(\d+)$/,async ctx=>{
   if(ctx.chat?.type!=="private")return;
@@ -366,7 +367,7 @@ export function registerCompactProfileHandlers(bot:Telegraf):void{
   }
   try{likePageBounds(d.data.compactCategory,page);}catch{await ctx.answerCbQuery("無効なページです");return;}
   const next=await profiles.putDraft(ctx.from.id,"compact_panel",{...d.data,compactPage:page},r);
-  await ctx.answerCbQuery();await render(ctx.telegram,ctx.from.id,next);
+  await ctx.answerCbQuery().catch(()=>console.warn("[PROFILE_NAVIGATION_ACK_FAILED]"));await render(ctx.telegram,ctx.from.id,next);
  });
  bot.action(/^pc:(\d+):savepanel$/,async ctx=>{
   if(ctx.chat?.type!=="private")return;
@@ -377,7 +378,7 @@ export function registerCompactProfileHandlers(bot:Telegraf):void{
   }
   const next=await profiles.putDraft(ctx.from.id,"compact",{
    ...d.data,compactPanel:undefined,compactCategory:null,compactPage:0},rev);
-  await ctx.answerCbQuery();await render(ctx.telegram,ctx.from.id,next);
+  await ctx.answerCbQuery().catch(()=>console.warn("[PROFILE_NAVIGATION_ACK_FAILED]"));await render(ctx.telegram,ctx.from.id,next);
  });
  bot.action(/^pc:(\d+):pick:(\d+)$/,async ctx=>{
   if(ctx.chat?.type!=="private")return;
@@ -413,7 +414,7 @@ export function registerCompactProfileHandlers(bot:Telegraf):void{
    updated={...x,[field]:toggleLike(tags(x,p),category,index)};
   }
   const next=await profiles.putDraft(ctx.from.id,"compact_panel",updated,r);
-  await ctx.answerCbQuery();await render(ctx.telegram,ctx.from.id,next);
+  await ctx.answerCbQuery().catch(()=>console.warn("[PROFILE_NAVIGATION_ACK_FAILED]"));await render(ctx.telegram,ctx.from.id,next);
  });
  bot.action(/^pc:(\d+):(back|media|appearance|save|cancel|album)$/,async ctx=>{
   if(ctx.chat?.type!=="private")return;
@@ -475,7 +476,7 @@ export function registerCompactProfileHandlers(bot:Telegraf):void{
   }
   if(action==="appearance"){
    const next=await profiles.putDraft(ctx.from.id,"appearance",d.data,r);
-   await ctx.answerCbQuery();
+   await ctx.answerCbQuery().catch(()=>console.warn("[PROFILE_APPEARANCE_ACK_FAILED]"));
    // Existing appearance handler owns the adopted hair/body/area screens.
    await ctx.editMessageText("容姿・エリアは既存のプロフィール項目で設定できます。",Markup.inlineKeyboard([[
     button("髪型","pf:ap:"+next.revision+":open:h"),
@@ -487,18 +488,18 @@ export function registerCompactProfileHandlers(bot:Telegraf):void{
   }
   if(action==="media"){
    const next=await profiles.putDraft(ctx.from.id,"compact_media",d.data,r);
-   await ctx.answerCbQuery();await render(ctx.telegram,ctx.from.id,next);return;
+   await ctx.answerCbQuery().catch(()=>console.warn("[PROFILE_NAVIGATION_ACK_FAILED]"));await render(ctx.telegram,ctx.from.id,next);return;
   }
   if(d.step==="compact_panel"&&
      ["like","love"].includes(String(d.data.compactPanel))&&
      typeof d.data.compactCategory==="number"){
    const next=await profiles.putDraft(ctx.from.id,"compact_panel",{
     ...d.data,compactCategory:null,compactPage:0},r);
-   await ctx.answerCbQuery();await render(ctx.telegram,ctx.from.id,next);return;
+   await ctx.answerCbQuery().catch(()=>console.warn("[PROFILE_NAVIGATION_ACK_FAILED]"));await render(ctx.telegram,ctx.from.id,next);return;
   }
   const next=await profiles.putDraft(ctx.from.id,"compact",{
    ...d.data,compactPanel:undefined,compactCategory:null,replaceMediaId:undefined},r);
-  await ctx.answerCbQuery();await render(ctx.telegram,ctx.from.id,next);
+  await ctx.answerCbQuery().catch(()=>console.warn("[PROFILE_NAVIGATION_ACK_FAILED]"));await render(ctx.telegram,ctx.from.id,next);
  });
  bot.action(/^pc:return:(profile|recruit|room|application)$/,async ctx=>{
   if(ctx.chat?.type!=="private")return;
@@ -511,6 +512,7 @@ export function registerCompactProfileHandlers(bot:Telegraf):void{
   if(!d||!["compact","compact_media"].includes(d.step))return next();
   const deleted=await removeUserWizardInput(ctx.telegram,ctx.chat.id,ctx.message.message_id);
   const notice=deleted?"":"⚠️ 送信メッセージを自動削除できませんでした。手動で削除してください。";
+  let committed:ProfileDraft|undefined;
   try{
    if(d.step==="compact"){
     const text=ctx.message.text;
@@ -522,14 +524,15 @@ export function registerCompactProfileHandlers(bot:Telegraf):void{
      parsed={title:input.title,nickname:input.nickname,heightCm:input.heightCm,
       weightKg:input.weightKg,age:input.age,pr:input.body||null};
     }
-    const next=await profiles.putDraft(ctx.from.id,"compact",{...d.data,...parsed},d.revision);
-    await render(ctx.telegram,ctx.from.id,next,notice);
+    committed=await profiles.putDraft(ctx.from.id,"compact",{...d.data,...parsed},d.revision);
+    await render(ctx.telegram,ctx.from.id,committed,notice);
    }else{
     const data=updateCompactAlbumText(d.data,ctx.message.text);
-    const next=await profiles.putDraft(ctx.from.id,"compact_media",data,d.revision);
-    await render(ctx.telegram,ctx.from.id,next,notice);
+    committed=await profiles.putDraft(ctx.from.id,"compact_media",data,d.revision);
+    await render(ctx.telegram,ctx.from.id,committed,notice);
    }
   }catch(e){
+   if(committed)throw e; // stored input is authoritative; never render the older revision
    await render(ctx.telegram,ctx.from.id,d,
     "⚠️ "+(e instanceof Error?e.message:"入力を確認してください。")+(notice?"\n"+notice:""));
   }

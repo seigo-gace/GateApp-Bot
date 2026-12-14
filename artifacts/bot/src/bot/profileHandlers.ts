@@ -504,6 +504,31 @@ export function registerProfileHandlers(
     });
   }
 
+  /** A failed callback acknowledgement must not prevent rendering committed state.
+   * A stale callback on the same bound screen refreshes only; it never repeats
+   * a selection, save, or navigation operation against a newer revision. */
+  const appearanceSteps=new Set(["appearance","hair","body","area-blocks","area-children"]);
+  const acknowledgeAppearance=async(ctx:Context,text?:string)=>{
+    try{await ctx.answerCbQuery(text);}catch{console.warn("[PROFILE_APPEARANCE_ACK_FAILED]");}
+  };
+  const refreshAppearance=async(ctx:Context,draft:ProfileDraft|null,revision:number)=>{
+    const clicked=ctx.callbackQuery&&"message" in ctx.callbackQuery?ctx.callbackQuery.message?.message_id:undefined;
+    if(!draft||revision>=draft.revision||!appearanceSteps.has(draft.step)||
+       !Number.isSafeInteger(clicked)||clicked!==draft.data.screenMessageId){
+      await acknowledgeAppearance(ctx,"古い画面です。最新の画面から操作してください。");return;
+    }
+    await acknowledgeAppearance(ctx,"現在の画面に更新します。もう一度操作してください。");
+    const d=draft;
+    if(d.step==="hair"||d.step==="body"){
+      const k=d.step==="hair"?"h":"b";
+      await ctx.editMessageText(choiceText(k,d.data),choiceKeyboard(k,d.revision,d.data));
+    }else if(d.step==="area-blocks"){
+      await ctx.editMessageText(areaBlocksText(d.data),areaBlocksKeyboard(d.revision,d.data));
+    }else if(d.step==="area-children"){
+      await ctx.editMessageText(areaChildrenText(d.data),areaChildrenKeyboard(d.revision,d.data));
+    }else await ctx.editMessageText(appearanceText(d.data),appearanceKeyboard(d.revision));
+  };
+
   // All optional section screens share the same full-profile private save.
   // Incomplete initial basic registration never exposes this action.
   bot.action(/^pf:section:(\d+):save$/,async ctx=>{
@@ -527,12 +552,12 @@ export function registerProfileHandlers(
     const kind=ctx.match[2] as "h"|"b";
     const draft=await repo.getDraft(ctx.from.id);
     if(!draft||draft.step!=="appearance"||draft.revision!==revision){
-      await ctx.answerCbQuery("古い画面です");
+      await refreshAppearance(ctx,draft,revision);
       return;
     }
     const updated=await repo.putDraft(ctx.from.id,kind==="h"?"hair":"body",
       draft.data,draft.revision);
-    await ctx.answerCbQuery();
+    await acknowledgeAppearance(ctx);
     await ctx.editMessageText(choiceText(kind,updated.data),
       choiceKeyboard(kind,updated.revision,updated.data));
   });
@@ -541,11 +566,11 @@ export function registerProfileHandlers(
     const revision=Number(ctx.match[1]);
     const draft=await repo.getDraft(ctx.from.id);
     if(!draft||draft.step!=="appearance"||draft.revision!==revision){
-      await ctx.answerCbQuery("古い画面です");return;
+      await refreshAppearance(ctx,draft,revision);return;
     }
     const updated=await repo.putDraft(ctx.from.id,"area-blocks",
       draft.data,draft.revision);
-    await ctx.answerCbQuery();
+    await acknowledgeAppearance(ctx);
     await ctx.editMessageText(areaBlocksText(updated.data),
       areaBlocksKeyboard(updated.revision,updated.data));
   });
@@ -554,7 +579,7 @@ export function registerProfileHandlers(
     const revision=Number(ctx.match[1]),index=Number(ctx.match[2]);
     const draft=await repo.getDraft(ctx.from.id);
     if(!draft||draft.step!=="area-blocks"||draft.revision!==revision){
-      await ctx.answerCbQuery("古い画面です");return;
+      await refreshAppearance(ctx,draft,revision);return;
     }
     const block=PROFILE_AREA_BLOCKS[index];
     if(!block){await ctx.answerCbQuery("地域が見つかりません");return;}
@@ -563,7 +588,7 @@ export function registerProfileHandlers(
       const values=toggleProfileArea(draft.data,block,options[0]!);
       const updated=await repo.putDraft(ctx.from.id,"area-blocks",
        {...draft.data,...values},draft.revision);
-      await ctx.answerCbQuery(values.area?"エリアを選択しました":"選択を解除しました");
+      await acknowledgeAppearance(ctx,values.area?"エリアを選択しました":"選択を解除しました");
       await ctx.editMessageText(areaBlocksText(updated.data),
         areaBlocksKeyboard(updated.revision,updated.data));
     }else{
@@ -571,7 +596,7 @@ export function registerProfileHandlers(
       // The old pair stays intact until a new child is explicitly committed.
       const updated=await repo.putDraft(ctx.from.id,"area-children",
        {...draft.data,pendingRegion:block},draft.revision);
-      await ctx.answerCbQuery();
+      await acknowledgeAppearance(ctx);
       await ctx.editMessageText(areaChildrenText(updated.data),
         areaChildrenKeyboard(updated.revision,updated.data));
     }
@@ -582,7 +607,7 @@ export function registerProfileHandlers(
     const draft=await repo.getDraft(ctx.from.id);
     if(!draft||draft.step!=="area-children"||draft.revision!==revision||
        !draft.data.pendingRegion){
-      await ctx.answerCbQuery("古い画面です");return;
+      await refreshAppearance(ctx,draft,revision);return;
     }
     const block=draft.data.pendingRegion;
     const child=areaChildren(block)[index];
@@ -590,7 +615,7 @@ export function registerProfileHandlers(
     const values=toggleProfileArea(draft.data,block,child);
     const updated=await repo.putDraft(ctx.from.id,"area-children",
        {...draft.data,...values,pendingRegion:block},draft.revision);
-    await ctx.answerCbQuery(values.area?"エリアを選択しました":"選択を解除しました");
+    await acknowledgeAppearance(ctx,values.area?"エリアを選択しました":"選択を解除しました");
     await ctx.editMessageText(areaChildrenText(updated.data),
       areaChildrenKeyboard(updated.revision,updated.data));
   });
@@ -599,11 +624,11 @@ export function registerProfileHandlers(
     const revision=Number(ctx.match[1]);
     const draft=await repo.getDraft(ctx.from.id);
     if(!draft||!["area-blocks","area-children"].includes(draft.step)||
-       draft.revision!==revision){await ctx.answerCbQuery("古い画面です");return;}
+       draft.revision!==revision){await refreshAppearance(ctx,draft,revision);return;}
     const toBlocks=draft.step==="area-children";
     const updated=await repo.putDraft(ctx.from.id,toBlocks?"area-blocks":"appearance",
       {...draft.data,pendingRegion:null},draft.revision);
-    await ctx.answerCbQuery();
+    await acknowledgeAppearance(ctx);
     await ctx.editMessageText(toBlocks?areaBlocksText(updated.data):appearanceText(updated.data),
       toBlocks?areaBlocksKeyboard(updated.revision,updated.data):appearanceKeyboard(updated.revision));
   });
@@ -612,7 +637,7 @@ export function registerProfileHandlers(
     const revision=Number(ctx.match[1]),kind=ctx.match[2] as "h"|"b",index=Number(ctx.match[3]);
     const draft=await repo.getDraft(ctx.from.id);
     if(!draft||draft.step!==(kind==="h"?"hair":"body")||draft.revision!==revision){
-      await ctx.answerCbQuery("古い画面です。最新の画面から操作してください。");
+      await refreshAppearance(ctx,draft,revision);
       return;
     }
     let changed:ProfileDraft["data"];
@@ -633,7 +658,7 @@ export function registerProfileHandlers(
       selected=!!body;
     }
     const updated=await repo.putDraft(ctx.from.id,kind==="h"?"hair":"body",changed,draft.revision);
-    await ctx.answerCbQuery(selected?"選択しました":"選択を解除しました");
+    await acknowledgeAppearance(ctx,selected?"選択しました":"選択を解除しました");
     await ctx.editMessageText(choiceText(kind,updated.data),
       choiceKeyboard(kind,updated.revision,updated.data));
   });
@@ -642,7 +667,7 @@ export function registerProfileHandlers(
     const revision=Number(ctx.match[1]);
     const draft=await repo.getDraft(ctx.from.id);
     if(!draft||!["appearance","hair","body"].includes(draft.step)||draft.revision!==revision){
-      await ctx.answerCbQuery("古い画面です。最新の画面から操作してください。");
+      await refreshAppearance(ctx,draft,revision);
       return;
     }
     const toSummary=draft.step==="hair"||draft.step==="body";
@@ -651,7 +676,7 @@ export function registerProfileHandlers(
     }
     const updated=await repo.putDraft(ctx.from.id,toSummary?"appearance":"preview",
       draft.data,draft.revision);
-    await ctx.answerCbQuery();
+    await acknowledgeAppearance(ctx);
     if(toSummary){
       await ctx.editMessageText(appearanceText(updated.data),
         appearanceKeyboard(updated.revision));

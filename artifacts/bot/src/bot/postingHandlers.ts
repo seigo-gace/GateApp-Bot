@@ -11,7 +11,7 @@ import { listVerifiedTopics, getVerifiedTopic } from "../services/postingDeliver
 import { publishPost,assertFeatureReleased } from "../services/publishService.js";
 import { buildRoomCard, buildAnnouncementCard, validateAnnouncement,
   validateRoom,assertHttpsMeetingUrl,parseJstDateTime,parseRoomDetails,type AnnouncementKind } from "../services/postingDomain.js";
-import { beginDraft,getDraft,getWaitingDraft,updateDraft,bindDraftScreen,activatePostDraft,bindNoticeStickerPreviews,createRoom,createLinkButton,markRoomDraftSaved,
+import { beginDraft,getDraft,updateDraft,bindDraftScreen,activatePostDraft,bindNoticeStickerPreviews,createRoom,createLinkButton,markRoomDraftSaved,
  createAnnouncement,markDraftPublished,markPostSourcePublished,saveAnnouncementEditorDraft,type PostModule,type EditorDraft } from "../services/publicPostRepository.js";
 import {BOARD_KEYS,BOARD_TITLES,type BoardKey,type PostPurpose,type VerifiedTopic} from "../services/topicRouting.js";
 import { currentMenuOrigin } from "../services/menuOriginRepository.js";
@@ -611,6 +611,7 @@ export async function startLinkEditor(telegram:Telegram,userId:number,screenId?:
   reusable.data.screenMessageId=screenId;
  }
  if(reusable?.step==="preview"){
+  await activatePostDraft(userId,"link",reusable.revision);
   if(reusable.data.linkEditorView===true||reusable.data.linkEditorView==="content")
    await showLinkRichEditor(telegram,userId,reusable);
   else await showLinkRichPreview(telegram,userId,reusable);
@@ -620,6 +621,7 @@ export async function startLinkEditor(telegram:Telegram,userId:number,screenId?:
   await beginDraft(userId,"link","awaiting_text",{
    linkStage:"content",buttons:[],text:"",columns:1,linkSelectedStyle:"standard",
    ...(screenId?{screenMessageId:screenId}:{})});
+ if(reusable?.step==="awaiting_text")await activatePostDraft(userId,"link",d.revision);
  const buttonStage=String(d.data.linkStage||"content")==="button";
  await showPostScreen(telegram,userId,d,buttonStage?
   "🔗 ボタンを作成\nリンクにしたいURLとボタンのタイトルを2行で送信してください。\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL":
@@ -1827,8 +1829,8 @@ export function registerPostingHandlers(bot:Telegraf):void{
  const receiveLinkMedia=async(ctx:Context,next:()=>Promise<unknown>,kind:"photo"|"video"|"videoDocument")=>{
   if(ctx.chat?.type!=="private"||!ctx.from){await next();return;}
   if(await currentDmTextOwner(ctx.from.id)!=="link"){await next();return;}
-  const original=await getWaitingDraft(ctx.from.id);
-  if(!original||original.module!=="link"||
+  const original=await getDraft(ctx.from.id,"link");
+  if(!original||original.module!=="link"||original.step!=="awaiting_text"||
      !["content","button","editmedia"].includes(String(original.data.linkStage))){await next();return;}
   const msg=ctx.message;
   if(!msg){await next();return;}
@@ -1845,8 +1847,8 @@ export function registerPostingHandlers(bot:Telegraf):void{
    // caption and append in the same draft rather than asking for a format menu.
    let updated:EditorDraft|undefined;
    for(let attempt=0;attempt<3;attempt++){
-    const d=attempt===0?original:await getWaitingDraft(ctx.from.id);
-    if(!d||d.module!=="link")throw Error("LINK_DRAFT_NOT_WAITING");
+    const d=attempt===0?original:await getDraft(ctx.from.id,"link");
+    if(!d||d.module!=="link"||d.step!=="awaiting_text")throw Error("LINK_DRAFT_NOT_WAITING");
     const stage=String(d.data.linkStage||"content");
     if(!["content","button","editmedia"].includes(stage))throw Error("LINK_MEDIA_STAGE_CHANGED");
     const replacing=stage==="editmedia";

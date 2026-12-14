@@ -7,7 +7,7 @@ import {Markup,type Telegraf,type Telegram,type Context} from "telegraf";
 import {getProfile} from "../services/profileRepository.js";
 import {PROFILE_POSITIONS,escapeProfileHtml,isProfilePosition} from "../services/profileCore.js";
 import {PURPOSE_TAGS,normalizePlaceCodes} from "../services/announcementTags.js";
-import {getDraft,beginDraft,updateDraft,bindDraftScreen,createAnnouncement,
+import {getDraft,beginDraft,updateDraft,bindDraftScreen,activatePostDraft,createAnnouncement,
  markPostSourcePublished,markDraftPublished,type EditorDraft} from "../services/publicPostRepository.js";
 import {currentMenuOrigin} from "../services/menuOriginRepository.js";
 import {currentTopicDmEntry,assertTopicDmEntryDestination,assertBoundTopicDmEntry,draftTopicEntryOrigin,verifiedOriginTopic} from "../services/topicDmEntry.js";
@@ -127,10 +127,10 @@ async function showAppearance(telegram:Telegram,id:number,d:EditorDraft){
 }
 export function inputInstructions(linked:boolean){
  return linked?
-  "📢 相手募集を作成\n保存済みプロフィールと連動します。タイトルを入力し、必要なら募集内容も同じメッセージで送信してください。\n\n"+
+  "📢 相手募集を作成\n保存済みプロフィールと連動します。画面下の通常のメッセージ入力欄にタイトルを入力し、必要なら改行して募集内容も同じ1通で送信してください。\n\n"+
    "1行目：タイトル\n2行目以降：募集内容（任意・改行自由）\n\n例：\n今夜遊べる人募集\n会える方を探しています。\n時間は相談で決めたいです。\n\n🖼️🎬 アルバムから写真・動画を合計5件まで登録できます。":
   "📢 相手募集を作成\nプロフィール未登録のため、この募集だけに使う情報を1通で入力してください。"+
-  "\n\n1行目：タイトル\n2行目：ニックネーム\n3行目：身長 体重 年齢"+
+  "\n画面下の通常のメッセージ入力欄で改行し、1通にまとめて送信してください。各行を別々に送らないでください。\n\n1行目：タイトル\n2行目：ニックネーム\n3行目：身長 体重 年齢"+
   "\n4行目以降：募集内容（任意・改行自由）\n\n例：\n今夜遊べる人募集\nゼロ\n175 80 40\n会える方を探しています。\n時間は相談で決めたいです。\n\n🖼️🎬 アルバムから写真・動画を合計5件まで登録できます。";
 }
 async function showPreview(telegram:Telegram,id:number,d:EditorDraft,warning=""){
@@ -237,6 +237,8 @@ export async function startCompactRecruitmentEditor(telegram:Telegram,userId:num
     return;
    }
   }
+  if(["awaiting_media","awaiting_tags","preview","awaiting_recruitment_edit","awaiting_text"].includes(previous.step))
+   await activatePostDraft(userId,"announcement",previous.revision);
   if(previous.step==="awaiting_media"){await showAlbum(telegram,userId,previous);return;}
   if(previous.step==="awaiting_tags"&&previous.data.recruitAppearanceStep){await showAppearance(telegram,userId,previous);return;}
   if(previous.step==="preview"){
@@ -554,7 +556,7 @@ export function registerCompactRecruitmentHandlers(bot:Telegraf){
   const d=await getDraft(ctx.from.id,"announcement");
   if(!active(d,Number(ctx.match[1]))||!["preview","awaiting_text"].includes(d.step)){await ctx.answerCbQuery("古い操作です");return;}
   const next=await updateDraft(ctx.from.id,"announcement",d.revision,"awaiting_tags",{...d.data,recruitAppearanceStep:"appearance",recruitAppearanceReturnStep:d.step,recruitPendingRegion:null});
-  await ctx.answerCbQuery();await showAppearance(ctx.telegram,ctx.from.id,next);
+  await ctx.answerCbQuery().catch(()=>console.warn("[RECRUIT_APPEARANCE_ACK_FAILED]"));await showAppearance(ctx.telegram,ctx.from.id,next);
  });
  bot.action(/^ra:(ap|ar|section):(\d+):(.+)$/,async ctx=>{
   if(ctx.chat?.type!=="private")return;
@@ -592,7 +594,7 @@ export function registerCompactRecruitmentHandlers(bot:Telegraf){
    const v=toggleProfileArea(x,x.pendingRegion,child);data={...data,region:v.region,area:v.area};
   }else {await ctx.answerCbQuery("古い操作です");return;}
   const next=await updateDraft(ctx.from.id,"announcement",rev,"awaiting_tags",data);
-  await ctx.answerCbQuery();await showAppearance(ctx.telegram,ctx.from.id,next);
+  await ctx.answerCbQuery().catch(()=>console.warn("[RECRUIT_APPEARANCE_ACK_FAILED]"));await showAppearance(ctx.telegram,ctx.from.id,next);
  });
  bot.action(/^recruit:edit:(\d+):(title|nickname|stats|body)$/,async ctx=>{
   if(ctx.chat?.type!=="private")return;
