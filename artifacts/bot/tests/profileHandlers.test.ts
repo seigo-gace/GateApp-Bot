@@ -905,3 +905,13 @@ test("production appearance Back migrates a legacy draft to the current compact 
  assert.ok(restored);
  assert.equal(f.saves,0);
 });
+
+test("production legacy section Save delegates rather than restoring the retired overview",async()=>{
+ const calls:any[]=[];
+ const f=fixture(async(_ctx,d,save)=>{calls.push({data:structuredClone(d.data),save});});
+ const data={screenMessageId:99,hair:"短髪"};
+ const d=await f.repo.putDraft(4321,"appearance",data);
+ await f.action(anySectionSave,[String(d.revision)]);
+ assert.deepEqual(calls,[{data,save:true}]);
+ assert.equal(f.saves,0,"retired overview persistence must not run");
+});

@@ -221,9 +221,10 @@ export async function startCompactProfileEditor(
  */
 export async function returnFromCompactAppearance(ctx:Context,draft:ProfileDraft,save:boolean):Promise<void>{
  if(ctx.chat?.type!=="private"||!ctx.from)return;
- const id=ctx.from.id,origin=draft.data.compactOrigin as Origin;
+ const id=ctx.from.id,legacy=draft.data.compactOrigin===undefined;
+ const origin=(legacy?"profile":draft.data.compactOrigin) as Origin;
  if(!origins.has(origin))throw Error("PROFILE_COMPACT_ORIGIN_INVALID");
- const data={...draft.data,pendingRegion:null,compactPanel:undefined,compactCategory:null,compactPage:0};
+ const data={...draft.data,compactOrigin:origin,pendingRegion:null,compactPanel:undefined,compactCategory:null,compactPage:0};
  let acknowledged=false;
  let persisted=false;
  try{
@@ -231,12 +232,19 @@ export async function returnFromCompactAppearance(ctx:Context,draft:ProfileDraft
   if(save){
    if(!ctx.from.username||!data.title?.trim()||!data.nickname||!data.position||
       !data.heightCm||!data.weightKg||!data.age||!isProfilePosition(data.position)){
+    if(legacy){
+     const migrated=await profiles.putDraft(id,"compact",data,draft.revision);
+     await ctx.answerCbQuery().catch(()=>undefined);acknowledged=true;
+     await render(ctx.telegram,id,migrated,"旧下書きの入力を引き継ぎました。未保存です。タイトル・基本情報・ポジションを確認してから保存してください。");
+     return;
+    }
     await ctx.answerCbQuery("先にタイトル・基本情報・ポジションを入力してください。",{show_alert:true});return;
    }
-   await profiles.savePrivateDraft(id,draft.revision,ctx.from.username,true);
+   const current=legacy?await profiles.putDraft(id,"compact",data,draft.revision):draft;
+   await profiles.savePrivateDraft(id,current.revision,ctx.from.username,true);
    persisted=true;
    const restored=await profiles.getDraft(id);
-   if(!restored||restored.revision!==draft.revision+1||restored.step!=="compact")
+   if(!restored||restored.revision!==current.revision+1||restored.step!=="compact")
     throw Error("PROFILE_SAVED_SCREEN_CHANGED");
    next=restored;
   }else{

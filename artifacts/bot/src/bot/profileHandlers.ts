@@ -544,7 +544,7 @@ export function registerProfileHandlers(
     ].includes(draft.step)){
       await ctx.answerCbQuery("古い保存ボタンです");return;
     }
-    if(draft.data.compactOrigin&&compactSectionExit){
+    if(compactSectionExit){
       await compactSectionExit(ctx,draft,true);return;
     }
     await persistCompleteProfile(ctx,draft);
