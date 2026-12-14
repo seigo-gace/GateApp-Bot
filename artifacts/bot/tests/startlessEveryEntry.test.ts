@@ -53,3 +53,14 @@ test("all three forums: existing posting menu callbacks jump with no DM push or 
  assert.equal(rejected[0]![1].show_alert,true);
  assert.equal(rejected[0]![1].url,undefined);
 });
+
+test("private application and profile viewer continuations are not captured by group-only handler",()=>{
+ const actions:RegExp[]=[];
+ registerStartlessNavigationHandlers({action(pattern:RegExp){actions.push(pattern);}} as any);
+ for(const data of ["gdm:application:"+"A".repeat(32),"gdm:viewer:pv_"+"B".repeat(32),"gdm:viewer:pm_"+"C".repeat(32),"gdm:viewer:pt_"+"D".repeat(32)]){
+  const matched=actions.filter(p=>p.test(data));
+  assert.equal(matched.length,1,data);
+  assert.notEqual(matched[0],actions[0],data);
+ }
+ assert.equal(actions.filter(p=>p.test("gdm:search")).length,1);
+});

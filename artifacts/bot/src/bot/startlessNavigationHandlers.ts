@@ -12,7 +12,8 @@ import {startApplicationEditor} from "./applicationHandlers.js";
 import {isNoticeApplicationLink,openNoticeApplication} from "./noticeInteractions.js";
 
 export function registerStartlessNavigationHandlers(bot:Telegraf):void{
- bot.action(/^gdm:(.+)$/,async ctx=>{
+ // Reserved private continuation callbacks must reach their own handlers.
+ bot.action(/^gdm:(?!(?:application|viewer):)(.+)$/,async ctx=>{
   if(!ctx.from||!ctx.chat||!Object.values(BOARD_GROUP_CHAT_IDS).includes(ctx.chat.id)){
    await ctx.answerCbQuery("このボタンは対象の掲示板から利用してください。",{show_alert:true});
    return;

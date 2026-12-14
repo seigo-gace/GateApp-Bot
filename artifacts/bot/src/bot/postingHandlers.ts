@@ -624,8 +624,8 @@ export async function startLinkEditor(telegram:Telegram,userId:number,screenId?:
  if(reusable?.step==="awaiting_text")await activatePostDraft(userId,"link",d.revision);
  const buttonStage=String(d.data.linkStage||"content")==="button";
  await showPostScreen(telegram,userId,d,buttonStage?
-  "🔗 ボタンを作成\nリンクにしたいURLとボタンのタイトルを2行で送信してください。\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL":
-  "🔗ボタンを作成する上で一緒に投稿したテキスト、動画、画像、ステッカーなどを投稿してください。動画や画像に説明を補足した場合はキャプションにテキストを入力してください。",
+  "🔗 ボタンを作成\n画面下の通常のメッセージ入力欄に次の2行を改行して入力し、1通で送信してください。\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL\n例：詳しく見る\nhttps://example.com":
+  "🔗ボタンを作成する上で一緒に投稿したいテキスト、動画、画像、ステッカーなどを、このBotの通常のメッセージ入力欄から送信してください。写真・動画は添付から選び、説明は送信時のキャプション欄に入力してください。送信後にボタン名とURLを設定します。",
   buttonStage?linkColorKeyboard(d):Markup.inlineKeyboard([[
    Markup.button.callback("キャンセル","post:link:cancel:"+d.revision)]]));
 }
@@ -1718,7 +1718,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
        linkEditorView:false});
      if(editing)await showLinkRichPreview(ctx.telegram,ctx.from.id,updated);
      else await render(updated,
-      "🔗 ボタンを作成\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL",
+      "🔗 ボタンを作成\n画面下の通常のメッセージ入力欄に次の2行を改行して入力し、1通で送信してください。\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL\n例：詳しく見る\nhttps://example.com",
       linkColorKeyboard(updated));
      return;
     }
@@ -1971,7 +1971,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
    {...d.data,linkSelectedStyle:color});
   await ctx.answerCbQuery();
   await showPostScreen(ctx.telegram,ctx.from.id,updated,
-   "🔗 ボタンを作成\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL",
+   "🔗 ボタンを作成\n画面下の通常のメッセージ入力欄に次の2行を改行して入力し、1通で送信してください。\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL\n例：詳しく見る\nhttps://example.com",
    linkColorKeyboard(updated));
  });
  bot.action(/^post:link:restart:(\d+)$/,async ctx=>{
@@ -1992,7 +1992,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
     linkStage:"content",linkSelectedStyle:"standard",linkEditorView:false});
   await ctx.answerCbQuery();
   await showPostScreen(ctx.telegram,ctx.from.id,updated,
-   "🔗ボタンを作成する上で一緒に投稿したテキスト、動画、画像、ステッカーなどを投稿してください。動画や画像に説明を補足した場合はキャプションにテキストを入力してください。",
+   "🔗ボタンを作成する上で一緒に投稿したいテキスト、動画、画像、ステッカーなどを、このBotの通常のメッセージ入力欄から送信してください。写真・動画は添付から選び、説明は送信時のキャプション欄に入力してください。送信後にボタン名とURLを設定します。",
    Markup.inlineKeyboard([[Markup.button.callback("キャンセル","post:link:cancel:"+rev)]]));
  });
  bot.action(/^post:link:receipt:(back|new|edit):(\d+)$/,async ctx=>{
@@ -2202,7 +2202,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
    await ctx.answerCbQuery();
    await showPostScreen(ctx.telegram,ctx.from.id,next,
     (op==="edit"?"📝 ボタンタイトル"+String(targetRow!+1)+"を編集":op==="beside"?
-     "▶ 右横にボタンを追加":"▼ 次の段にボタンを追加")+
+     "➡️ 右横にボタンを追加":"⬇️ 次の段にボタンを追加")+
     "\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL",linkColorKeyboard(next));
    return;
   }
@@ -2247,7 +2247,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
     linkSelectedStyle:"standard",linkEditIndex:null,linkEditMode:null});
    await ctx.answerCbQuery("ボタンを削除しました。");
    await showPostScreen(ctx.telegram,ctx.from.id,next,
-    "🔗 ボタンを作成\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL",
+    "🔗 ボタンを作成\n画面下の通常のメッセージ入力欄に次の2行を改行して入力し、1通で送信してください。\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL\n例：詳しく見る\nhttps://example.com",
     linkColorKeyboard(next));
    return;
   }
