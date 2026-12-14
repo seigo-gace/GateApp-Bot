@@ -111,6 +111,10 @@ async def _run(client, trace):
         mark=mk();await client.send_message(bot,"一番目\nhttps://example.org/")
         preview=await latest(lambda m:"登録" in labels(m) and "キャンセル" in labels(m),mark)
 
+    # Do not edit an unrelated previously saved user draft.
+    from userbot_notice_rich_smoke import raw,walk
+    if not any(isinstance(v,str) and "Rich編集の安全テスト" in v for v in walk(raw(preview))):
+        raise RuntimeError("LINK_RICH_FOREIGN_DRAFT")
     rev=revision(preview)
 
     trace["stage"]="panel"
@@ -167,18 +171,60 @@ async def _run(client, trace):
     original_code=registered_copy_code(receipt)
     if not original_code:
         raise RuntimeError("LINK_RICH_RECEIPT_CODE_NOT_VISIBLE")
+    # Validate the real share in the account's private Saved Messages, before
+    # and after changing the registered source. Never post to another chat.
+    async def verify_share(code,expected):
+        old=await client.get_messages("me",limit=1)
+        cursor=old[0].id if old else 0
+        result=await client.inline_query(bot,code)
+        if len(result)!=1:raise RuntimeError("LINK_SHARE_RESULT_NOT_UNIQUE")
+        output=await result[0].click("me")
+        mid=getattr(output,"id",0)
+        if not isinstance(mid,int) or mid<=cursor:raise RuntimeError("LINK_SHARE_RECEIPT_UNKNOWN")
+        # Only the newly acknowledged, bot-attributed private test message
+        # may be deleted. Do not infer the ID from nearby user messages.
+        verified=False
+        try:
+            for _ in range(12):
+                message=await client.get_messages("me",ids=mid)
+                if message and message.id==mid and message.out and message.via_bot_id==bot.id:
+                    verified=True
+                    break
+                await asyncio.sleep(1)
+            if not verified:raise RuntimeError("LINK_SHARE_RECEIPT_UNKNOWN")
+            body=getattr(message,"rich_message",None)
+            if body is None or expected not in str(body):raise RuntimeError("LINK_SHARE_CONTENT_MISMATCH")
+            actual=[[(b.text,b.url) for b in row] for row in (message.buttons or [])]
+            if actual!=[[("一番目","https://example.org/")]]:raise RuntimeError("LINK_SHARE_BUTTON_LAYOUT_MISMATCH")
+        finally:
+            if verified:await client.delete_messages("me",[mid],revoke=True)
+    trace["stage"]="share_before"
+    await verify_share(original_code,"個別編集済みの安全テスト")
     trace["stage"]="registered_edit"
     mark=mk();await receipt.click(text="編集")
     edit_preview=await latest(lambda m:"登録" in labels(m)
                               and "キャンセル" in labels(m)
                               and "一番目" in labels(m),mark)
+    trace["stage"]="registered_content_change"
+    rev=revision(edit_preview)
+    mark=mk();await callback(edit_preview,f"post:link:content:{rev}")
+    editor=await latest(lambda m:"変更" in labels(m) and "戻る" in labels(m),mark,min_rev=rev)
+    rev=revision(editor)
+    mark=mk();await callback(editor,f"post:link:field:{rev}:text")
+    selected=await latest(lambda m:"変更" in labels(m),mark,min_rev=rev)
+    mark=mk();await selected.click(text="変更")
+    await latest(lambda m:"新しい文章をDMで送信" in (m.raw_text or ""),mark)
+    mark=mk();await client.send_message(bot,"登録後の変更反映テスト")
+    edit_preview=await latest(lambda m:"登録" in labels(m) and "キャンセル" in labels(m) and "一番目" in labels(m),mark)
     trace["stage"]="registered_reregister_click"
     mark=mk();await edit_preview.click(text="登録")
     trace["stage"]="registered_reregister_receipt"
     final=await latest(is_registered_receipt,mark)
     if registered_copy_code(final) != original_code:
         raise RuntimeError("LINK_RICH_REGISTERED_CODE_CHANGED")
-    return {"status":"PASS","rich_add":True,"rich_delete":True,
+    trace["stage"]="share_after"
+    await verify_share(original_code,"登録後の変更反映テスト")
+    return {"status":"PASS","share_before_verified":True,"share_after_edit_verified":True,"rich_add":True,"rich_delete":True,
             "rich_field_select":True,"rich_text_change":True,
             "registered_code_created":True,"registered_edit_reopened":True,
             "registered_code_preserved":True,"real_url_button_visible":True,

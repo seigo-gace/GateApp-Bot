@@ -330,7 +330,7 @@ for(const field of ["title","body"] as const){
    assert.deepEqual(f.draft.data,{...before,editField:field});
    assert.deepEqual(f.events[0]!.slice(1,5),[f.owner,"announcement",7,"awaiting_text"]);
    assert.deepEqual(f.events[1]!.slice(1,4),[f.owner,f.oldId,undefined]);
-   assert.equal(f.events[1]![4],field==="title"?"タイトルを入力してください。":"内容を入力してください。");
+   assert.equal(f.events[1]![4],field==="title"?"タイトルを入力してください。画面下の通常のメッセージ入力欄から1通で送信します。例：イベントのお知らせ":"内容を入力してください。画面下の通常のメッセージ入力欄から説明文を送信します。改行できます。");
    assert.equal(f.events[1]![5].reply_markup.inline_keyboard[0][0].callback_data,"post:announce:back:8");
    assert.deepEqual(f.answers,[[]]);
   }finally{f.restore();}

@@ -77,7 +77,7 @@ def valid_result(action,result):
         required={"link_text":("link_editor_opened","two_line_button_accepted","blue_selected","preview_present","registration_receipt","input_deleted"),
                   "link_photo":("photo_received","photo_registration_receipt","registered_edit_preview","registered_code_preserved"),
                   "link_video":("video_received","caption_sent","real_url_button","registration_receipt"),
-                  "link_rich":("rich_add","rich_delete","rich_field_select","rich_text_change","registered_code_created","registered_edit_reopened","registered_code_preserved","real_url_button_visible","no_public_post"),
+                  "link_rich":("rich_add","rich_delete","rich_field_select","rich_text_change","registered_code_created","registered_edit_reopened","registered_code_preserved","real_url_button_visible","share_before_verified","share_after_edit_verified","no_public_post"),
                   "bug_report":("userbot_inbox_received","receipt_visible","input_deleted")}[case]
         return all(result.get(k) is True for k in required)
     if action in PUBLIC_ACTIONS:

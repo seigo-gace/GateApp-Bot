@@ -6,6 +6,7 @@ to groups, chats or other people. Deletes only the newly created test result.
 from __future__ import annotations
 import asyncio
 import re
+from userbot_link_photo_caption_smoke import registered_copy_code
 
 async def _run(client,code,trace):
     if not isinstance(code,str) or not re.fullmatch(r"[A-Za-z0-9_-]{24}",code):
@@ -84,9 +85,10 @@ async def _run(client,code,trace):
         # Only the receipt containing this exact, owner-scoped code may be edited.
         # The rich body is an MTProto object; raw_text alone may be empty.
         def names(msg):
-            return {str(getattr(b,"text","")) for row in (getattr(msg,"buttons",None) or []) for b in row}
+            markup=getattr(msg,"reply_markup",None)
+            return {str(getattr(b,"text","")) for row in (getattr(markup,"rows",None) or []) for b in (getattr(row,"buttons",None) or [])}
         def code_visible(msg):
-            return code in (getattr(msg,"raw_text",None) or "") or code in str(getattr(msg,"rich_message",None) or "")
+            return registered_copy_code(msg)==code
         receipts=[m for m in await client.get_messages(bot,limit=45) if not m.out
                   and {"登録コードをコピー","編集","新規作成"} <=
                       {x.removeprefix("📋 ") for x in names(m)}
