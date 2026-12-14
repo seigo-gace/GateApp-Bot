@@ -888,7 +888,8 @@ try{
  const publicationOwner=991820;
  const publicationTopic=Number(topic.rows[0].topic_id);
  const callbacks:Array<{pattern:RegExp;handler:Function}>=[];
- const fakeBot={command(){},on(){},action(pattern:unknown,handler:Function){
+ let postingTextHandler:Function|undefined;
+ const fakeBot={command(){},on(event:string,handler:Function){if(event==="text")postingTextHandler=handler;},action(pattern:unknown,handler:Function){
   if(pattern instanceof RegExp)callbacks.push({pattern,handler});
  }};
  registerPostingHandlers(fakeBot as any);
@@ -975,6 +976,7 @@ try{
  // Real registered DM handlers with isolated DB and captured Telegram transport.
  const secondNoticeId=Number(publications[1]),screenId=102;
  const privateRows:any[]=[];
+ const removedNoticeInputs:number[]=[];
  let actualEdit=0;
  const telegramForEdit={
   async callApi(method:string,args:any){assert.equal(method,"editMessageText");assert.equal(args.chat_id,publicationOwner);assert.equal(args.message_id,screenId);privateRows.push(args.reply_markup.inline_keyboard);return {message_id:screenId};},
@@ -984,7 +986,7 @@ try{
    return {chat:{id:chat},message_id:msg,text:body,reply_markup:extra.reply_markup};
   },
   async sendMessage(){throw Error("NOTICE_CALLBACK_NO_SEND");},
-  async deleteMessage(){throw Error("NOTICE_CALLBACK_NO_DELETE");}
+  async deleteMessage(chat:number,msg:number){assert.equal(chat,publicationOwner);assert.equal(msg,44444);removedNoticeInputs.push(msg);return true;}
  };
  async function invokeNotice(data:string,id=screenId){
   const handler=callbacks.find(x=>x.pattern.test(data));assert.ok(handler,data);
@@ -1018,9 +1020,20 @@ try{
  assert.ok(privateRows.at(-1).flat().some((x:any)=>x.text==="✏️ 編集"));
  await invokeNotice("notice:owner:edit:"+secondNoticeId);
  editDraft=(await getDraft(publicationOwner,"announcement"))!;
- // The existing title receiver uses updateDraft after actual text input.
- const preparedNoticeEdit=await pool.query("UPDATE public_post_drafts SET data=jsonb_set(data,'{title}',to_jsonb($2::text),true) WHERE owner_user_id=$1 AND module='announcement' RETURNING revision",[publicationOwner,"CI edited through callback"]);
- assert.equal(Number(preparedNoticeEdit.rows[0].revision),editDraft.revision);
+ // Exercise the actual registered text receiver rather than injecting the
+ // desired result into the draft table.
+ await invokeNotice("post:announce:title:"+editDraft.revision);
+ const awaiting=(await getDraft(publicationOwner,"announcement"))!;
+ assert.equal(awaiting.step,"awaiting_text");
+ assert.ok(postingTextHandler);
+ await postingTextHandler({chat:{type:"private",id:publicationOwner},from:{id:publicationOwner},
+  message:{text:"CI edited through callback",message_id:44444},telegram:telegramForEdit,
+  reply:async()=>{throw Error("NOTICE_INPUT_UNEXPECTED_REPLY");}},async()=>{throw Error("NOTICE_INPUT_NOT_HANDLED");});
+ editDraft=(await getDraft(publicationOwner,"announcement"))!;
+ assert.equal(editDraft.step,"preview");assert.equal(editDraft.revision,awaiting.revision+1);
+ assert.equal(editDraft.data.title,"CI edited through callback");
+ assert.deepEqual(removedNoticeInputs,[44444]);
+ assert.deepEqual(privateRows.at(-1).map((r:any)=>r.map((x:any)=>x.text)),[["変更を反映","キャンセル"]]);
  await invokeNotice("notice:owner:apply:"+editDraft.revision,999);
  assert.equal(actualEdit,0);
  await invokeNotice("notice:owner:apply:"+editDraft.revision);

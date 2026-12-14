@@ -108,3 +108,20 @@ test("next campaign initial publication uses identical plain text and reusable b
  assert.equal(await d.publish({chatId:-100123,threadId:1},{text,entities}),91);
  assert.equal(count,1);
 });
+
+
+test("caption update validates original message, plain text and exact keyboard without sending",async()=>{
+ const target={chatId:-100123,threadId:1};
+ const calls:number[]=[];
+ const buttons=[[{text:"詳細",url:"https://example.com/"}]];
+ const telegram={editMessageCaption:async(chat:number,id:number,_inline:unknown,caption:string,extra:any)=>{
+  calls.push(id);assert.equal(chat,target.chatId);assert.equal(caption,"A &amp; B");assert.equal(extra.parse_mode,"HTML");
+  return {chat:{id:chat},message_id:id,caption:"A & B",reply_markup:extra.reply_markup};
+ },sendMessage:async()=>{throw Error("CAPTION_EDIT_MUST_NOT_SEND");}} as unknown as Telegram;
+ const dispatcher=createTelegramDispatcher(telegram);
+ await dispatcher.reviseCaption(target,77,{text:"A &amp; B",expectedPlainText:"A & B",parseMode:"HTML",buttons});
+ assert.deepEqual(calls,[77]);
+ await assert.rejects(dispatcher.reviseCaption(target,77,{text:"A &amp; B",expectedPlainText:"wrong",parseMode:"HTML",buttons}),/MPB_EDIT_CAPTION_RECEIPT_MISMATCH/);
+ await assert.rejects(dispatcher.reviseCaption(target,77,{text:"x".repeat(1025),buttons}),/MPB_CAPTION_EDIT_INVALID/);
+ assert.deepEqual(calls,[77,77]);
+});
