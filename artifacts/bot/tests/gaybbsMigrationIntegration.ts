@@ -951,6 +951,7 @@ try{
  }
  assert.notEqual(publications[0],publications[1]);
  assert.deepEqual(sentStickers,["ci_sticker_1","ci_sticker_2"]);
+ {
  const editNoticeId=Number(publications[0]);
  const originalNotice=await loadPublishedNotice(publicationOwner,editNoticeId);
  let noticeEditCalls=0;
@@ -1038,6 +1039,7 @@ try{
  assert.ok(privateRows.at(-1).flat().some((x:any)=>x.text==="✏️ 編集"));
  console.log("GAYBBS_DB_NOTICE_EDIT_CALLBACK_BACK_CANCEL_APPLY=PASS");
  console.log("GAYBBS_DB_NOTICE_EDIT_SAME_ORIGINAL_RECEIPT=PASS");
+ }
  console.log("GAYBBS_DB_NOTICE_REAL_CALLBACK_REPEAT_PUBLICATION=PASS");
  console.log("GAYBBS_DB_NOTICE_ENTRY_OWNER_AND_KIND=PASS");
  console.log("GAYBBS_DB_STANDALONE_NOTICE_PARTICIPATION=PASS");
