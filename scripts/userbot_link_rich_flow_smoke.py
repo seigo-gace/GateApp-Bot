@@ -65,6 +65,10 @@ async def _run(client, trace):
             await asyncio.sleep(1)
         raise RuntimeError("LINK_RICH_SCREEN_NOT_FOUND")
     async def callback(msg,payload):
+        from userbot_notice_rich_smoke import walk,raw
+        observed=any(v==payload or v==payload.encode("utf8") for v in walk(raw(msg)))
+        if not observed:
+            raise RuntimeError("LINK_RICH_CALLBACK_NOT_OBSERVED")
         result=await client(functions.messages.GetBotCallbackAnswerRequest(
             peer=bot,msg_id=msg.id,data=payload.encode("utf8")))
         return str(getattr(result,"message","") or "")

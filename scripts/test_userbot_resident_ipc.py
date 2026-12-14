@@ -815,7 +815,7 @@ class GaybbsSearchNavigationDispatchTests(unittest.TestCase):
             result=asyncio.run(process_request(MockClient(),{"request_id":"search-private-ci","action":"gaybbs_search_navigation_smoke"}))
             self.assertEqual(result["action"],"gaybbs_search_navigation_smoke")
             self.assertEqual(result["status"],"PASS")
-            run.assert_awaited_once()
+            run.assert_awaited_once_with(unittest.mock.ANY,"search")
     def test_health_fingerprint_is_stable_and_not_plain_id(self):
         c=MockClient()
         a=asyncio.run(process_request(c,{"request_id":"health-a","action":"health"}))
@@ -823,3 +823,48 @@ class GaybbsSearchNavigationDispatchTests(unittest.TestCase):
         self.assertRegex(a["account_fingerprint"],r"^[a-f0-9]{16}$")
         self.assertEqual(a["account_fingerprint"],b["account_fingerprint"])
         self.assertNotIn("12345",a["account_fingerprint"])
+
+class GaybbsNavigationCoverageTests(unittest.TestCase):
+    def test_cases_use_fixed_dispatch_and_reject_arbitrary_case(self):
+        from unittest.mock import AsyncMock
+        from userbot_gaybbs_navigation_smoke import run
+        self.assertEqual(asyncio.run(run(MockClient(),"arbitrary"))["status"],"FAIL")
+        for case in ("help","profile","utilities"):
+            action="gaybbs_"+case+"_navigation_smoke"
+            with patch("userbot_gaybbs_navigation_smoke.run",new=AsyncMock(return_value={"status":"PASS","steps":["fixture"]})) as runner:
+                result=asyncio.run(process_request(MockClient(),{"request_id":"case-ci","action":action}))
+                self.assertEqual(result["action"],action)
+                runner.assert_awaited_once_with(unittest.mock.ANY,case)
+    def test_callback_must_be_observed_and_unique(self):
+        from userbot_gaybbs_navigation_smoke import callback,rows
+        b=SimpleNamespace(text="戻る",data=b"help:back:8")
+        msg=SimpleNamespace(buttons=[[b]])
+        self.assertIs(callback(msg,"戻る",rb"help:back:[0-9]+"),b)
+        with self.assertRaisesRegex(RuntimeError,"OBSERVED_CALLBACK"):
+            callback(msg,"戻る",rb"pc:[0-9]+:back")
+        msg.buttons=[[b,b]]
+        with self.assertRaisesRegex(RuntimeError,"OBSERVED_CALLBACK"):
+            callback(msg,"戻る",rb"help:back:[0-9]+")
+        msg.reply_markup=SimpleNamespace(rows=[SimpleNamespace(buttons=[SimpleNamespace(text="コピー")])])
+        self.assertEqual(rows(msg),[["コピー"]])
+    def test_stale_screen_and_duplicate_replacement_are_not_pass(self):
+        from unittest.mock import AsyncMock
+        from userbot_gaybbs_navigation_smoke import Flow,fingerprint
+        m=SimpleNamespace(id=4,out=False,sender_id=7,raw_text="old",buttons=[])
+        n=SimpleNamespace(id=5,out=False,sender_id=7,raw_text="new",buttons=[])
+        client=SimpleNamespace(get_messages=AsyncMock(return_value=[m]))
+        flow=Flow(client,SimpleNamespace(id=7))
+        with patch("userbot_gaybbs_navigation_smoke.asyncio.sleep",new=AsyncMock()):
+            with self.assertRaisesRegex(RuntimeError,"FRESH_SCREEN_MISSING"):
+                asyncio.run(flow.wait({4:fingerprint(m)},lambda _:True))
+        client.get_messages.side_effect=lambda *a,**kw: m if "ids" in kw else [n]
+        with self.assertRaisesRegex(RuntimeError,"PREVIOUS_SCREEN_NOT_REMOVED"):
+            asyncio.run(flow.wait({4:fingerprint(m)},lambda _:True,4))
+    def test_notice_dispatch_uses_existing_fixture_factories(self):
+        from unittest.mock import AsyncMock
+        with patch("userbot_notice_rich_smoke.run",new=AsyncMock(return_value={"status":"PASS","steps":["fixture"]})) as runner:
+            result=asyncio.run(process_request(MockClient(),{"request_id":"notice-ci","action":"gaybbs_notice_private_smoke"}))
+            self.assertEqual(result["action"],"gaybbs_notice_private_smoke")
+            _,photo,video=runner.call_args.args
+            self.assertEqual(photo().read(8),b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(video().read(8)[4:],b"ftyp")

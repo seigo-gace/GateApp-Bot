@@ -1,0 +1,21 @@
+# GayBBS 利用者視点の実操作検証（2026-12-15）
+目的は全確定機能の実Telegram操作・最新レイアウト・戻り先・入力回収・保存/公開結果を証拠化すること。既存常駐Userbotの許可済みIPCだけを使用し、TGserverは利用しない。新規セッションや認証の変更は行わない。
+## 実行と受入
+- 個別の固定actionを順に実行。新しい実メッセージと実際のcallbackを確認し、旧画面の誤合格と二重画面を拒否。実行前後のresident健康・同一アカウント・サービス状態を既存規則で検証する。
+- 状態変更を伴う試験は専用テストアカウントの識別済み試験データのみ。公開/削除/承認/購入は別の明示的な試験対象と許可が必要。第三者の公開投稿は読取のみ。
+- CIの成功はSourceのみ。Telegram上の実行証拠と端末表示は別。操作実行失敗・未実行・試験未実装はPASSにしない。
+## 現在の実行資産と不足
+| 機能 | 既存/追加action | 実装範囲・残存 |
+|---|---|---|
+| 投稿メニュー | bot_start_menu | 11ボタン配置、個別遷移は各試験 |
+| 操作説明 | gaybbs_help_navigation_smoke | 5詳細・戻る・最新配置、各機能を開く実遷移は残る |
+| 相手募集 | 既存Source/CI | 直接入力・全選択・戻る・公開確認の利用者試験が不足 |
+| 募集+Room | room_private_smoke, room_public_readback | 私的入力、取消、公開既存読取。選択全候補、全日時、応募・承諾/拒否・開始終了の完全実操作は残る |
+| プロフ | gaybbs_profile_navigation_smoke, profile_button_smoke | 親/容姿/選択/アルバムの戻り、原入力保持。全候補トグル、入力・非公開保存、公開後管理、閲覧リンクは残る |
+| 告知/予告 | gaybbs_notice_private_smoke | 既存Rich試験を接続。初期入力、タイトル、参加設定、写真動画、取消。残る各欄と正式公開・応募は未実装 |
+| リンク作成 | link_rich_flow_smoke, link_registration_smoke, link_photo_caption_smoke, link_video_caption_smoke, link_send_saved_smoke | 既存実試験に実callback観測の条件を追加。最終採用text_linkとの一致、全リンク操作・戻るは残る |
+| 検索/フィルター | gaybbs_search_navigation_smoke | 5条件ON/OFF、Like/Love、年齢、キーワード、結果、戻る。全候補/全ページ・公開結果リンク実到達は残る |
+| 雑談/紹介/クリエーター入口 | gaybbs_utilities_navigation_smoke | 雑談画面と戻る、紹介copyと外部URL実データ観測。実参加、クリップボード、外部Bot操作は別受入 |
+| 不具合報告 | bug_report_delivery_smoke | 既存専用受入経路。最新実行未確認 |
+| 公開掲示板 | topic_entry_audit, profile_topics_by_id | 現物・ボタンtransportの読取。全公開入口クリック・通常投稿/閲覧リンク網羅は残る |
+| 端末描画 | 手動端末受入 | MTProtoはiOS/Android/PCの描画そのものを保証しない |

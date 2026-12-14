@@ -23,7 +23,7 @@ MAX_REQUEST_BYTES = 2048
 MAX_RESPONSE_BYTES = 8192
 _ACCOUNT_SALT = os.urandom(32)
 REQUEST_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
-ACTIONS = frozenset({"creator_navigation_smoke", "health", "bot_start_menu", "help_button_burst_smoke", "profile_button_smoke", "link_button_smoke", "link_registration_smoke", "link_inline_query_smoke", "link_send_saved_smoke", "link_photo_caption_smoke", "link_video_caption_smoke", "link_rich_flow_smoke", "room_private_smoke", "gaybbs_search_navigation_smoke", "room_public_readback", "room_public_post_smoke", "profile_topics_readback", "profile_topics_by_id", "bug_report_inbox_provision", "bug_report_delivery_smoke", "topic_entry_audit", "video_sale_readback", "video_sale_payment_form", "tumblr_gate_entry_smoke", "tumblr_winner_dm_smoke", "spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"})
+ACTIONS = frozenset({"creator_navigation_smoke", "health", "bot_start_menu", "help_button_burst_smoke", "profile_button_smoke", "link_button_smoke", "link_registration_smoke", "link_inline_query_smoke", "link_send_saved_smoke", "link_photo_caption_smoke", "link_video_caption_smoke", "link_rich_flow_smoke", "room_private_smoke", "gaybbs_search_navigation_smoke", "gaybbs_help_navigation_smoke", "gaybbs_profile_navigation_smoke", "gaybbs_utilities_navigation_smoke", "gaybbs_notice_private_smoke", "room_public_readback", "room_public_post_smoke", "profile_topics_readback", "profile_topics_by_id", "bug_report_inbox_provision", "bug_report_delivery_smoke", "topic_entry_audit", "video_sale_readback", "video_sale_payment_form", "tumblr_gate_entry_smoke", "tumblr_winner_dm_smoke", "spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"})
 # Project-approved groups only; never turn this into an arbitrary chat reader.
 ROOM_READ_CHATS = frozenset({-1003847210571, -1002373696859, -1003770334893})
 EXPECTED_MENU = [
@@ -336,9 +336,22 @@ async def process_request(client: Any, request: Any) -> dict[str, Any]:
     if action == "link_registration_smoke":
         from userbot_link_flow_smoke import run
         return {"request_id": request_id, **await run(client)}
-    if action == "gaybbs_search_navigation_smoke":
+    if action in {"gaybbs_search_navigation_smoke", "gaybbs_help_navigation_smoke", "gaybbs_profile_navigation_smoke", "gaybbs_utilities_navigation_smoke"}:
         from userbot_gaybbs_navigation_smoke import run
-        return {"request_id": request_id, "action": action, **await run(client)}
+        case = {"gaybbs_search_navigation_smoke":"search","gaybbs_help_navigation_smoke":"help",
+                "gaybbs_profile_navigation_smoke":"profile","gaybbs_utilities_navigation_smoke":"utilities"}[action]
+        return {"request_id": request_id, "action": action, **await run(client,case)}
+    if action == "gaybbs_notice_private_smoke":
+        import io, base64
+        from userbot_notice_rich_smoke import run
+        from userbot_link_photo_caption_smoke import png
+        from userbot_link_video_caption_smoke import VIDEO_BASE64
+        def photo():
+            f=io.BytesIO(png());f.name="notice-test.png";return f
+        def video():
+            f=io.BytesIO(base64.b64decode(VIDEO_BASE64));f.name="notice-test.mp4";return f
+        result=await run(client,photo,video)
+        return {**result,"request_id":request_id,"action":action}
     if action == "room_private_smoke":
         from userbot_room_smoke import run
         return {"request_id": request_id, **await run(client)}
@@ -497,7 +510,7 @@ async def serve_resident(client: Any, stop: asyncio.Event) -> None:
             async with lock:
                 response = await asyncio.wait_for(
                     process_request(client, request),
-                    timeout=95 if request.get("action") in {"spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"} else (95 if request.get("action") in {"gaybbs_search_navigation_smoke", "room_public_post_smoke", "bug_report_delivery_smoke", "link_registration_smoke", "link_rich_flow_smoke", "link_photo_caption_smoke", "topic_entry_audit"} else 30))
+                    timeout=180 if request.get("action") in {"gaybbs_search_navigation_smoke","gaybbs_help_navigation_smoke","gaybbs_profile_navigation_smoke","gaybbs_utilities_navigation_smoke","gaybbs_notice_private_smoke"} else 95 if request.get("action") in {"spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"} else (95 if request.get("action") in {"gaybbs_search_navigation_smoke", "room_public_post_smoke", "bug_report_delivery_smoke", "link_registration_smoke", "link_rich_flow_smoke", "link_photo_caption_smoke", "topic_entry_audit"} else 30))
         except Exception as exc:
             # Never surface raw Telethon errors: they can include group/user IDs.
             safe_codes = {
