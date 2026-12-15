@@ -19,7 +19,7 @@ class RunnerTests(unittest.TestCase):
         ipc.assert_awaited_once_with("health")
     def test_postflight_mismatch_is_not_pass_and_blocks_next(self):
         a,b="bot_start_menu","help_button_burst_smoke"
-        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":65}
+        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":73}
         menu={"status":"PASS","action":a,"menu_matches_contract":True,"row_sizes":[3,2,2,3,1]}
         ipc=AsyncMock(side_effect=[good,good,menu,{**good,"account_fingerprint":"b"*16}])
         report=asyncio.run(execute([a,b],ipc,lambda:(1,2),lambda _:None))
@@ -27,7 +27,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(report[b]["status"],"BLOCKED")
     def test_verified_case_is_pass_and_failure_is_not_retried(self):
         a,b,c="bot_start_menu","help_button_burst_smoke","gaybbs_help_navigation_smoke"
-        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":65}
+        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":73}
         menu={"status":"PASS","action":a,"menu_matches_contract":True,"row_sizes":[3,2,2,3,1]}
         ipc=AsyncMock(side_effect=[good,good,menu,good,good,{"status":"FAIL","action":b,"error":"TEST_FAILED"},good])
         receipts=[]
@@ -79,3 +79,14 @@ class HelpActualNavigationTests(unittest.TestCase):
             self.assertTrue(valid_result(action,result))
             result["steps"].remove("help_open_actual_destination")
             self.assertFalse(valid_result(action,result))
+
+class SearchFullChoiceTests(unittest.TestCase):
+    def test_each_fixed_choice_is_required(self):
+        from userbot_gaybbs_navigation_smoke import SEARCH_CHOICE_CASES,search_choice_required
+        self.assertEqual(len(SEARCH_CHOICE_CASES),8)
+        for case in SEARCH_CHOICE_CASES:
+            a="gaybbs_"+case+"_smoke"
+            r={"status":"PASS","action":a,"no_public_post":True,"steps":list(search_choice_required(case))}
+            self.assertTrue(valid_result(a,r))
+            r["steps"].remove("search_choice_clear_0")
+            self.assertFalse(valid_result(a,r))

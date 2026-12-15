@@ -66,6 +66,40 @@ def actual_url(b):
     raw=getattr(b,"button",b)
     return getattr(b,"url",None) or getattr(raw,"url",None) or getattr(getattr(raw,"type",None),"url",None)
 
+def posting_payload(url):
+    u=urlsplit(url or "")
+    if u.scheme!="https" or u.netloc.lower() not in ("t.me","telegram.me") or u.path.lower()!="/gaybbs_bot" or u.fragment:
+        return None
+    params=parse_qs(u.query,keep_blank_values=True)
+    if set(params)!={"start"} or len(params["start"])!=1:return None
+    p=params["start"][0]
+    return p if re.fullmatch(r"p_[A-Za-z0-9_-]{32}",p) else None
+
+def posting_entry_controls(message):
+    found=[]
+    for row in message.buttons or []:
+        for b in row:
+            payload=posting_payload(actual_url(b))
+            data=getattr(b,"data",None)
+            if payload and data is None:
+                found.append(("url",payload,None))
+            elif isinstance(data,bytes) and re.fullmatch(rb"gdm:p_[A-Za-z0-9_-]{32}",data) and not actual_url(b):
+                found.append(("callback",data[4:].decode("ascii"),data))
+    if len(found)!=1:raise RuntimeError("PUBLIC_TOPIC_ENTRY_NOT_UNIQUE")
+    return found[0]
+
+async def open_posting_entry(client,bot,chat,message):
+    transport,payload,data=posting_entry_controls(message)
+    if transport=="callback":
+        from telethon.tl.functions.messages import GetBotCallbackAnswerRequest
+        answer=await client(GetBotCallbackAnswerRequest(peer=chat,msg_id=message.id,data=data))
+        if posting_payload(getattr(answer,"url",None))!=payload:
+            raise RuntimeError("PUBLIC_CALLBACK_REDIRECT_MISMATCH")
+    from telethon.tl.functions.messages import StartBotRequest
+    import secrets
+    await client(StartBotRequest(bot=bot,peer=bot,random_id=secrets.randbits(63),start_param=payload))
+    return transport
+
 def exact_fixture(m,bot_id,thread,marker):
     return m is not None and m.sender_id==bot_id and in_topic(m,thread) and has_text(m,marker)
 
@@ -92,20 +126,12 @@ class PublicFlow(Flow):
         m=await self.client.get_messages(chat,ids=origin["entry_message_id"])
         if m is None or m.sender_id!=self.bot.id or not in_topic(m,origin["thread_id"]):
             raise RuntimeError("PUBLIC_ENTRY_NOT_VERIFIED")
-        found=[]
-        for row in (m.buttons or []):
-            for b in row:
-                u=urlsplit(actual_url(b) or "")
-                payload=parse_qs(u.query).get("start",[])
-                if u.scheme=="https" and u.hostname=="t.me" and u.path.lower()=="/gaybbs_bot" and len(payload)==1 and re.fullmatch(r"p_[A-Za-z0-9_-]{32}",payload[0]):
-                    found.append((b,payload[0]))
-        if len(found)!=1:raise RuntimeError("PUBLIC_TOPIC_ENTRY_NOT_UNIQUE")
+        posting_entry_controls(m)
         await self.assert_absent()
         old=await self.snapshot()
-        from telethon.tl.functions.messages import StartBotRequest
-        import secrets
-        await self.client(StartBotRequest(bot=self.bot,peer=self.bot,random_id=secrets.randbits(63),start_param=found[0][1]))
+        transport=await open_posting_entry(self.client,self.bot,chat,m)
         await self.wait(old,lambda x:rows(x)==EXPECTED_MENU)
+        self.steps.append("public_entry_"+transport+"_verified")
         self.steps.append("public_topic_entry_latest_menu")
 
     async def matches(self,target,chat,marker):

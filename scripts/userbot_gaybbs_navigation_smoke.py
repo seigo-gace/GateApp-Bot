@@ -36,7 +36,13 @@ AREA_VALUES={
 AREA_CASES=tuple("profile_area_"+str(i) for i in range(len(AREA_VALUES)))
 CHOICE_CASES=frozenset(("profile_appearance_h","profile_appearance_b")+AREA_CASES)
 HELP_OPEN_CASES=frozenset("help_open_"+key for key in ("profile","room","announcement","link","search"))
-CASES=frozenset(("help","search","profile","utilities","recruit","profile_fixture"))|TAG_CASES|CHOICE_CASES|HELP_OPEN_CASES
+SEARCH_CHOICES={
+ "region":tuple(AREA_VALUES),"position":("タチ","タチリバ","リバ","ウケリバ","ウケ","S","M"),
+ "purpose":("サシ","複数","見せ合い","野外/露出","掘りたい","掘られたい","掘り合い","攻めたい","攻められたい","攻め合い","イチャイチャ","飲み/飯","旅行"),
+ "hair":APPEARANCE_VALUES["h"],"body":APPEARANCE_VALUES["b"]
+}
+SEARCH_CHOICE_CASES=frozenset("search_choice_"+kind+"_"+key for kind in ("profile","recruitment") for key in SEARCH_CHOICES if kind=="profile" or key in ("region","position","purpose"))
+CASES=frozenset(("help","search","profile","utilities","recruit","profile_fixture"))|TAG_CASES|CHOICE_CASES|HELP_OPEN_CASES|SEARCH_CHOICE_CASES
 TEST_TITLE="E2E動作検証（未投稿）"
 TEST_PROFILE_TITLE="E2E専用プロフィール（非公開）"
 
@@ -507,6 +513,35 @@ def choice_required(case):
     if case.startswith("profile_area_") and count>1:required|={"choice_region_open","choice_region_back"}
     return required
 
+def search_choice_required(case):
+    key=case.rsplit("_",1)[1]
+    return {"menu_exact_11","search_choice_home","search_choice_clear","search_choice_filter","search_choice_catalog","search_choice_parent","search_choice_home_back","search_choice_menu_back"}|{prefix+str(i) for i in range(len(SEARCH_CHOICES[key])) for prefix in ("search_choice_select_","search_choice_clear_")}|({"search_choice_kind"} if "_recruitment_" in case else set())
+
+async def search_choice_case(f,case):
+    _,_,kind,key=case.split("_")
+    display={"region":"エリア","position":"ポジション","purpose":"目的","hair":"髪型","body":"体型"}[key]
+    expected=SEARCH_CHOICES[key]
+    home=lambda m:sizes(m)==SEARCH_HOME and "🎛 詳細フィルター" in labels(m)
+    await f.click("検索/フィルター",rb"dm:search",home,"search_choice_home")
+    await f.click("条件クリア",rb"search:clear:[1-9][0-9]*",lambda m:home(m) and "✅ プロフ" in labels(m) and "キーワード：指定なし" in body(m),"search_choice_clear")
+    if kind=="recruitment":
+        await f.click("▫️ 相手募集",rb"search:kind:[1-9][0-9]*:recruitment",lambda m:home(m) and "✅ 相手募集" in labels(m),"search_choice_kind")
+    filt=lambda m:sizes(m)==(SEARCH_RECRUIT_FILTER if kind=="recruitment" else SEARCH_FILTER) and "絞り込む項目を選択" in body(m)
+    await f.click("🎛 詳細フィルター",rb"search:filter:[1-9][0-9]*",filt,"search_choice_filter")
+    parent_body=body(f.screen)
+    parent_rows=normalized_buttons(f.screen)
+    layout=[min(3,len(expected)-i) for i in range(0,len(expected),3)]+[1]
+    catalog=lambda m:option_values(m)==expected and sizes(m)==layout and key+"を選択" in body(m)
+    await f.click("📍 エリア" if key=="region" else display,rb"search:panel:[1-9][0-9]*:"+key.encode(),catalog,"search_choice_catalog")
+    if selected_values(f.screen):raise RuntimeError("SEARCH_CLEAR_NOT_EFFECTIVE")
+    for i,value in enumerate(expected):
+        p=rb"search:pick:[1-9][0-9]*:"+key.encode()+rb":"+str(i).encode()
+        await f.click("▫️ "+value,p,lambda m:catalog(m) and selected_values(m)==(value,) and display+"："+value in body(m),"search_choice_select_"+str(i))
+        await f.click("✅ "+value,p,lambda m:catalog(m) and not selected_values(m) and display+"：指定なし" in body(m),"search_choice_clear_"+str(i))
+    await f.click("↩ 戻る",rb"search:filter:[1-9][0-9]*",lambda m:filt(m) and body(m)==parent_body and normalized_buttons(m)==parent_rows,"search_choice_parent")
+    await f.click("↩ 戻る",rb"search:back:[1-9][0-9]*",home,"search_choice_home_back")
+    await f.click("↩ 戻る",rb"search:back:[1-9][0-9]*",lambda m:rows(m)==EXPECTED_MENU,"search_choice_menu_back")
+
 async def run(client:Any,case="search"):
     if case not in CASES:return {"status":"FAIL","error":"GAYBBS_CASE_NOT_ALLOWED","steps":[]}
     f=None
@@ -523,6 +558,8 @@ async def run(client:Any,case="search"):
             await profile_choice_case(f,case)
         elif case in HELP_OPEN_CASES:
             await help_open_case(f,case)
+        elif case in SEARCH_CHOICE_CASES:
+            await search_choice_case(f,case)
         else:
             await {"help":help_case,"search":search_case,"profile":profile_case,"utilities":utilities_case,
                    "recruit":recruit_case,"profile_fixture":profile_fixture_case}[case](f)
