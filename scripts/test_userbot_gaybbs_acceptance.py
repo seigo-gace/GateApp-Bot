@@ -19,7 +19,7 @@ class RunnerTests(unittest.TestCase):
         ipc.assert_awaited_once_with("health")
     def test_postflight_mismatch_is_not_pass_and_blocks_next(self):
         a,b="bot_start_menu","help_button_burst_smoke"
-        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":73}
+        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":101}
         menu={"status":"PASS","action":a,"menu_matches_contract":True,"row_sizes":[3,2,2,3,1]}
         ipc=AsyncMock(side_effect=[good,good,menu,{**good,"account_fingerprint":"b"*16}])
         report=asyncio.run(execute([a,b],ipc,lambda:(1,2),lambda _:None))
@@ -27,7 +27,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(report[b]["status"],"BLOCKED")
     def test_verified_case_is_pass_and_failure_is_not_retried(self):
         a,b,c="bot_start_menu","help_button_burst_smoke","gaybbs_help_navigation_smoke"
-        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":73}
+        good={"status":"PASS","authorized":True,"connected":True,"account_fingerprint":"a"*16,"gaybbs_acceptance_protocol":1,"gaybbs_action_count":101}
         menu={"status":"PASS","action":a,"menu_matches_contract":True,"row_sizes":[3,2,2,3,1]}
         ipc=AsyncMock(side_effect=[good,good,menu,good,good,{"status":"FAIL","action":b,"error":"TEST_FAILED"},good])
         receipts=[]
@@ -90,3 +90,19 @@ class SearchFullChoiceTests(unittest.TestCase):
             self.assertTrue(valid_result(a,r))
             r["steps"].remove("search_choice_clear_0")
             self.assertFalse(valid_result(a,r))
+
+class SearchTagPageTests(unittest.TestCase):
+    def test_frozen_catalog_matches_adopted_source_and_requires_every_candidate(self):
+        import json,re
+        from pathlib import Path
+        from userbot_gaybbs_navigation_smoke import SEARCH_TAG_CASES,SEARCH_TAG_CATALOG,search_tag_required
+        source=(Path(__file__).resolve().parents[1]/"artifacts/bot/src/services/profileLike.ts").read_text()
+        catalog=json.loads(re.search(r"export const LIKE_CATEGORIES = (\[[\s\S]*?\]) as const;",source).group(1))
+        self.assertEqual(catalog,SEARCH_TAG_CATALOG)
+        self.assertEqual(len(SEARCH_TAG_CASES),28)
+        for case in SEARCH_TAG_CASES:
+            action="gaybbs_"+case+"_smoke"
+            r={"action":action,"status":"PASS","no_public_post":True,"steps":list(search_tag_required(case))}
+            self.assertTrue(valid_result(action,r))
+            r["steps"].remove("search_tag_clear_0")
+            self.assertFalse(valid_result(action,r))

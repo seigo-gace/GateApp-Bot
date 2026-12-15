@@ -42,7 +42,10 @@ SEARCH_CHOICES={
  "hair":APPEARANCE_VALUES["h"],"body":APPEARANCE_VALUES["b"]
 }
 SEARCH_CHOICE_CASES=frozenset("search_choice_"+kind+"_"+key for kind in ("profile","recruitment") for key in SEARCH_CHOICES if kind=="profile" or key in ("region","position","purpose"))
-CASES=frozenset(("help","search","profile","utilities","recruit","profile_fixture"))|TAG_CASES|CHOICE_CASES|HELP_OPEN_CASES|SEARCH_CHOICE_CASES
+# Adopted search catalog snapshot (source: profileLike.ts at d34bc0a65e7d74c5cfb449bc19a800836c6ea294).
+SEARCH_TAG_CATALOG=[{"name":"エロワード","items":["変態","ド変態","生交尾","淫乱","ド淫乱","ドスケベ","ガッツリ","汗だく","アへ顔","淫語","モロ感"]},{"name":"パーツ","items":["乳首","ペニス","デカマラ","ドリチン","包茎","ズルムケ","亀頭","アナル","首","頭","背中","胸筋","腹筋","お尻","足","ふともも","腕","二の腕","胸毛","毛深い","体毛薄い","パイパン"]},{"name":"プレイ","items":["やり目","即やり","エロ友","飲み/飯","旅行","言葉攻め","SM","ドS","ドM","調教","拘束","目隠し","縛られたい[緊縛]","縛りたい[緊縛]","廻したい","廻されたい","攻めたい","攻められたい","攻め合い","掘りたい","掘られたい","掘り合い","ケツなし","バニラ","イチャイチャ","サシ","3p/4p","複数","乱交","見せ合い","露出/野外","ハッテン場","目隠し待機","場所あり","場所なし","移動可","足あり","キス","フェラ","イマラチオ","ガン掘り","タフマン","種付け","電マ","玩具","張り型","ディルド","亀頭責め","乳首責め","フィスト","二本挿し","三連結","スカトロ","ション浣"]},{"name":"雰囲気/外見","items":["年上好き","老け専","年下好き","同年代","若専","誰専","デブ専","細専","ガタイ専","チビ専","イカニモ系","イモ系","リーマン","体育会系","兄貴系","ヤンチャ系","イカツイ系","ウルフ系","コング系","犬顔","猿顔","猫顔","女装","NH","男の娘"]},{"name":"着衣/装備","items":["コックリング","ケツワレ","競パン","六尺","ラグパン","シングレット","エロ下着","スポユニ","スーツ","制服","作業着","ハーネス","全頭マスク","犬マスク","アイマスク","拘束具"]},{"name":"性感帯","items":["乳首","ペニス","亀頭","アナル","口","耳","首","胸","お腹","お尻","足","腕"]}]
+SEARCH_TAG_CASES=frozenset("search_tag_"+kind+"_"+str(i)+"_"+str(p) for kind in ("like","love") for i,c in enumerate(SEARCH_TAG_CATALOG) for p in range((len(c["items"])+11)//12))
+CASES=frozenset(("help","search","profile","utilities","recruit","profile_fixture"))|TAG_CASES|CHOICE_CASES|HELP_OPEN_CASES|SEARCH_CHOICE_CASES|SEARCH_TAG_CASES
 TEST_TITLE="E2E動作検証（未投稿）"
 TEST_PROFILE_TITLE="E2E専用プロフィール（非公開）"
 
@@ -542,6 +545,50 @@ async def search_choice_case(f,case):
     await f.click("↩ 戻る",rb"search:back:[1-9][0-9]*",home,"search_choice_home_back")
     await f.click("↩ 戻る",rb"search:back:[1-9][0-9]*",lambda m:rows(m)==EXPECTED_MENU,"search_choice_menu_back")
 
+def search_tag_required(case):
+    _,_,kind,category,page=case.split("_")
+    category,page=int(category),int(page)
+    count=len(SEARCH_TAG_CATALOG[category]["items"][page*12:(page+1)*12])
+    return {"menu_exact_11","search_tag_home","search_tag_clear","search_tag_filter","search_tag_categories","search_tag_page_0","search_tag_parent","search_tag_filter_back","search_tag_home_back","search_tag_menu_back"}|{"search_tag_page_"+str(p) for p in range(1,page+1)}|{prefix+str(i) for i in range(count) for prefix in ("search_tag_select_","search_tag_clear_")}|({"search_tag_previous_page","search_tag_forward_again"} if page else set())
+
+async def search_tag_case(f,case):
+    _,_,kind,cat,page=case.split("_")
+    cat,page=int(cat),int(page)
+    category=SEARCH_TAG_CATALOG[cat]
+    home=lambda m:sizes(m)==SEARCH_HOME and "🎛 詳細フィルター" in labels(m)
+    filt=lambda m:sizes(m)==SEARCH_FILTER and "#Like" in labels(m) and "#Love" in labels(m)
+    await f.click("検索/フィルター",rb"dm:search",home,"search_tag_home")
+    await f.click("条件クリア",rb"search:clear:[1-9][0-9]*",lambda m:home(m) and "✅ プロフ" in labels(m),"search_tag_clear")
+    await f.click("🎛 詳細フィルター",rb"search:filter:[1-9][0-9]*",filt,"search_tag_filter")
+    filter_body,filter_rows=body(f.screen),normalized_buttons(f.screen)
+    label="#Like" if kind=="like" else "#Love"
+    cat_names=tuple(c["name"] for c in SEARCH_TAG_CATALOG)
+    cats=lambda m:sizes(m)==[3,3,1] and option_values(m)==cat_names and "分類を選択" in body(m)
+    await f.click(label,rb"search:tag:[1-9][0-9]*:"+kind.encode(),cats,"search_tag_categories")
+    category_body,category_rows=body(f.screen),normalized_buttons(f.screen)
+    prefix=rb"search:tagpage:[1-9][0-9]*:"+kind.encode()+rb":"+str(cat).encode()+rb":"
+    def values(p):return tuple(category["items"][p*12:(p+1)*12])
+    def page_matches(m,p):
+        expected=values(p)
+        nav=[(1 if p else 0)+(1 if (p+1)*12<len(category["items"]) else 0)]
+        layout=[min(3,len(expected)-i) for i in range(0,len(expected),3)]+([nav[0]] if nav[0] else [])+[2]
+        return option_values(m)==expected and sizes(m)==layout and category["name"]+"：1件選択" in body(m)
+    await f.click("▫️ "+category["name"],prefix+rb"0",lambda m:page_matches(m,0),"search_tag_page_0")
+    for p in range(1,page+1):
+        await f.click("次へ ▶",prefix+str(p).encode(),lambda m:page_matches(m,p),"search_tag_page_"+str(p))
+    if page:
+        await f.click("◀ 前へ",prefix+str(page-1).encode(),lambda m:page_matches(m,page-1),"search_tag_previous_page")
+        await f.click("次へ ▶",prefix+str(page).encode(),lambda m:page_matches(m,page),"search_tag_forward_again")
+    if selected_values(f.screen):raise RuntimeError("SEARCH_CLEAR_NOT_EFFECTIVE")
+    for i,value in enumerate(values(page)):
+        pick=rb"search:tagpick:[1-9][0-9]*:"+kind.encode()+rb":"+str(cat).encode()+rb":"+str(page*12+i).encode()
+        await f.click("▫️ "+value,pick,lambda m:page_matches(m,page) and selected_values(m)==(value,) and label+"："+value in body(m),"search_tag_select_"+str(i))
+        await f.click("✅ "+value,pick,lambda m:page_matches(m,page) and not selected_values(m) and label+"：指定なし" in body(m),"search_tag_clear_"+str(i))
+    await f.click("↩ 分類へ",rb"search:tag:[1-9][0-9]*:"+kind.encode(),lambda m:cats(m) and body(m)==category_body and normalized_buttons(m)==category_rows,"search_tag_parent")
+    await f.click("↩ 戻る",rb"search:filter:[1-9][0-9]*",lambda m:filt(m) and body(m)==filter_body and normalized_buttons(m)==filter_rows,"search_tag_filter_back")
+    await f.click("↩ 戻る",rb"search:back:[1-9][0-9]*",home,"search_tag_home_back")
+    await f.click("↩ 戻る",rb"search:back:[1-9][0-9]*",lambda m:rows(m)==EXPECTED_MENU,"search_tag_menu_back")
+
 async def run(client:Any,case="search"):
     if case not in CASES:return {"status":"FAIL","error":"GAYBBS_CASE_NOT_ALLOWED","steps":[]}
     f=None
@@ -560,6 +607,8 @@ async def run(client:Any,case="search"):
             await help_open_case(f,case)
         elif case in SEARCH_CHOICE_CASES:
             await search_choice_case(f,case)
+        elif case in SEARCH_TAG_CASES:
+            await search_tag_case(f,case)
         else:
             await {"help":help_case,"search":search_case,"profile":profile_case,"utilities":utilities_case,
                    "recruit":recruit_case,"profile_fixture":profile_fixture_case}[case](f)
