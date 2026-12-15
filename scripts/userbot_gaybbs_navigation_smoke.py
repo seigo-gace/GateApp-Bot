@@ -209,7 +209,7 @@ async def search_case(f):
     for label,key,display in [("📍 エリア","region","エリア"),("ポジション","position","ポジション"),
                               ("目的","purpose","目的"),("髪型","hair","髪型"),("体型","body","体型")]:
         pattern=rb"search:panel:[1-9][0-9]*:"+key.encode()
-        await f.click(label,pattern,lambda m:key+"を選択" in body(m) and "↩ 戻る" in labels(m),"search_panel_"+key)
+        await f.click(label,pattern,lambda m:display+"を選択" in body(m) and "↩ 戻る" in labels(m),"search_panel_"+key)
         # One actual candidate selected and deselected; no assumed index.
         candidate=next((v for v in labels(f.screen) if v.startswith("▫️ ")),None)
         if not candidate:raise RuntimeError("SEARCH_CANDIDATE_MISSING")
@@ -531,7 +531,7 @@ async def search_choice_case(f,case):
     parent_body=body(f.screen)
     parent_rows=normalized_buttons(f.screen)
     layout=[min(3,len(expected)-i) for i in range(0,len(expected),3)]+[1]
-    catalog=lambda m:option_values(m)==expected and sizes(m)==layout and key+"を選択" in body(m)
+    catalog=lambda m:option_values(m)==expected and sizes(m)==layout and display+"を選択" in body(m)
     await f.click("📍 エリア" if key=="region" else display,rb"search:panel:[1-9][0-9]*:"+key.encode(),catalog,"search_choice_catalog")
     if selected_values(f.screen):raise RuntimeError("SEARCH_CLEAR_NOT_EFFECTIVE")
     for i,value in enumerate(expected):

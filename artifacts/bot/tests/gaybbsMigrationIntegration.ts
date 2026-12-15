@@ -31,7 +31,7 @@ import {isNoticeApplicationLink,registerNoticeInteractionHandlers} from "../src/
 import {registerStartlessNavigationHandlers} from "../src/bot/startlessNavigationHandlers.js";
 import {activateMenuOrigin} from "../src/services/menuOriginRepository.js";
 import {tokenHash} from "../src/services/menuOrigin.js";
-import {startSearchEditor} from "../src/bot/searchHandlers.js";
+import {startSearchEditor,registerSearchHandlers} from "../src/bot/searchHandlers.js";
 import {getSearchSession} from "../src/services/searchRepository.js";
 if(!process.env.DATABASE_URL?.endsWith("/gaybbs_test"))
  throw new Error("INTEGRATION_MUST_USE_GAYBBS_TEST_DB");
@@ -1297,6 +1297,67 @@ try{
  // Compare actual shared DM entry with the guide's rendered editor.
  await startSearchEditor(guideTelegram,guideUser,undefined,true);
  assert.deepEqual(guideSent.at(-1)!.rows.map(row=>row.map(x=>x.text)),baseRows);
+ // Registered search callback flow: changing page invalidates the old
+ // callback generation without changing filter values or layout.
+ {
+ const actions:Array<{pattern:RegExp;handler:Function}>=[];
+ registerSearchHandlers({command(){},on(){},action(pattern:RegExp,handler:Function){actions.push({pattern,handler});}} as any);
+ let displayed:any[][]=[];
+ let displayedText="";
+ const telegram={
+  async editMessageText(chat:number,id:number,_inline:unknown,text:string,extra:any){
+   assert.equal(chat,guideUser);assert.equal(id,mid);displayed=extra.reply_markup.inline_keyboard;displayedText=text;return true;
+  },
+  async sendMessage(){throw Error("SEARCH_MUST_REUSE_SCREEN");}
+ } as unknown as Telegram;
+ async function click(data:string,messageId=mid){
+  const action=actions.find(x=>x.pattern.test(data));assert.ok(action,data);
+  const replies:unknown[]=[];
+  await action.handler({from:{id:guideUser},chat:{type:"private",id:guideUser},match:action.pattern.exec(data),
+   callbackQuery:{data,message:{message_id:messageId,chat:{id:guideUser,type:"private"}}},telegram,answerCbQuery:async(...args:unknown[])=>{replies.push(args);}});
+  return replies;
+ }
+ let session=(await getSearchSession(guideUser))!;
+ const homeRev=session.revision;
+ await click("search:filter:"+homeRev,mid-1);
+ assert.equal((await getSearchSession(guideUser))!.revision,homeRev);
+ await click("search:filter:"+homeRev);
+ session=(await getSearchSession(guideUser))!;
+ await click("search:panel:"+session.revision+":hair");
+ session=(await getSearchSession(guideUser))!;
+ assert.match(displayedText,/髪型を選択/);
+ await click("search:pick:"+session.revision+":hair:0");
+ session=(await getSearchSession(guideUser))!;
+ assert.equal(session.filters.hair,"坊主");
+ await click("search:pick:"+session.revision+":hair:0");
+ session=(await getSearchSession(guideUser))!;
+ assert.equal(session.filters.hair,null);
+ await click("search:filter:"+session.revision);
+ session=(await getSearchSession(guideUser))!;
+ await click("search:tag:"+session.revision+":like");
+ session=(await getSearchSession(guideUser))!;
+ await click("search:tagpage:"+session.revision+":like:2:0");
+ session=(await getSearchSession(guideUser))!;
+ const page0Rev=session.revision;
+ const page0Rows=displayed.map(r=>r.map(x=>x.text));
+ await click("search:tagpage:"+page0Rev+":like:2:1");
+ session=(await getSearchSession(guideUser))!;
+ assert.equal(session.revision,page0Rev+1);
+ assert.notDeepEqual(displayed.map(r=>r.map(x=>x.text)),page0Rows);
+ await click("search:tagpick:"+page0Rev+":like:2:0");
+ assert.equal((await getSearchSession(guideUser))!.filters.like,null);
+ await click("search:tagpage:"+session.revision+":like:2:99");
+ assert.equal((await getSearchSession(guideUser))!.revision,session.revision);
+ await click("search:tagpick:"+session.revision+":like:2:12");
+ session=(await getSearchSession(guideUser))!;
+ assert.ok(session.filters.like);
+ await click("search:tagpick:"+session.revision+":like:2:12");
+ session=(await getSearchSession(guideUser))!;
+ assert.equal(session.filters.like,null);
+ await click("search:tagpage:"+session.revision+":like:2:0");
+ assert.deepEqual(displayed.map(r=>r.map(x=>x.text)),page0Rows);
+ console.log("GAYBBS_DB_SEARCH_PAGE_GENERATION_AND_SCREEN_OWNER=PASS");
+ }
  console.log("GAYBBS_DB_GENERAL_GUIDE_SEARCH_JUMP_AND_PRIVATE_EDITOR=PASS");
  console.log("GAYBBS_DB_MIGRATION_AND_APPLICATION_CONCURRENCY=PASS");
 }finally{await closePool();}

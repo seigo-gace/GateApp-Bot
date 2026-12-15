@@ -15,6 +15,11 @@ import {currentTopicDmEntry} from "../services/topicDmEntry.js";
 import {bareStartPostingExtra,defaultBareStartChatId} from "../services/dmBareStartPostingMenu.js";
 import {DM_POSTING_MENU_SCREEN_TEXT} from "../services/dmPostingMenuRestore.js";
 const dm=(c:any)=>c.chat?.type==="private";
+function ownsSearchScreen(ctx:any,s:SearchSession):boolean{
+ const m=ctx.callbackQuery?.message;
+ return Number.isSafeInteger(s.screenMessageId)&&m?.chat?.id===ctx.from?.id&&m?.message_id===s.screenMessageId;
+}
+const searchOptionLabel:Record<SearchOptionKey,string>={region:"エリア",position:"ポジション",purpose:"目的",hair:"髪型",body:"体型"};
 type ButtonStyle="primary"|"success"|"danger";
 const button=(text:string,data:string,style?:ButtonStyle)=>
  ({...Markup.button.callback(text,data),...(style?{style}:{})});
@@ -133,7 +138,7 @@ export function registerSearchHandlers(bot:Telegraf){
  bot.action(/^search:(keyword|filter|run|clear|back):(\d+)$/,async ctx=>{
   if(!dm(ctx))return;
   const op=ctx.match[1],rev=Number(ctx.match[2]),s=await getSearchSession(ctx.from.id);
-  if(!s||s.revision!==rev){await ctx.answerCbQuery("古い操作です。投稿メニューの検索/フィルターから再開してください。");return;}
+  if(!s||s.revision!==rev||!ownsSearchScreen(ctx,s)){await ctx.answerCbQuery("古い操作です。投稿メニューの検索/フィルターから再開してください。");return;}
   await ctx.answerCbQuery();
   if(op==="keyword"){
    const next=await updateSearch(ctx.from.id,rev,"keyword",s.filters);
@@ -157,7 +162,7 @@ export function registerSearchHandlers(bot:Telegraf){
  bot.action(/^search:kind:(\d+):(profile|recruitment)$/,async ctx=>{
   if(!dm(ctx))return;
   const rev=Number(ctx.match[1]),s=await getSearchSession(ctx.from.id);
-  if(!s||s.revision!==rev){await ctx.answerCbQuery("古い操作です");return;}
+  if(!s||s.revision!==rev||!ownsSearchScreen(ctx,s)){await ctx.answerCbQuery("古い操作です");return;}
   const kind=ctx.match[2] as "profile"|"recruitment";
   const next=await updateSearch(ctx.from.id,rev,"home",kind==="recruitment"?
    {...s.filters,kind,hair:null,body:null,ageMin:null,ageMax:null,like:null,love:null}:
@@ -168,25 +173,25 @@ export function registerSearchHandlers(bot:Telegraf){
   if(!dm(ctx))return;
   const rev=Number(ctx.match[1]),key=ctx.match[2] as SearchOptionKey;
   const s=await getSearchSession(ctx.from.id);
-  if(!s||s.revision!==rev){await ctx.answerCbQuery("古い操作です");return;}
+  if(!s||s.revision!==rev||!ownsSearchScreen(ctx,s)||s.step!=="filter"||(s.filters.kind==="recruitment"&&(key==="hair"||key==="body"))){await ctx.answerCbQuery("古い操作です");return;}
   const next=await updateSearch(ctx.from.id,rev,key,s.filters);
   await ctx.answerCbQuery();await show(ctx.telegram,ctx.from.id,next,
-   summary(next)+"\n\n"+key+"を選択（再押下で解除）",options(next,key));
+   summary(next)+"\n\n"+searchOptionLabel[key]+"を選択（再押下で解除）",options(next,key));
  });
  bot.action(/^search:pick:(\d+):(region|position|purpose|hair|body):(\d+)$/,async ctx=>{
   if(!dm(ctx))return;
   const rev=Number(ctx.match[1]),key=ctx.match[2] as SearchOptionKey,idx=Number(ctx.match[3]);
   const s=await getSearchSession(ctx.from.id);
-  if(!s||s.revision!==rev||s.step!==key){await ctx.answerCbQuery("古い操作です");return;}
+  if(!s||s.revision!==rev||!ownsSearchScreen(ctx,s)||s.step!==key){await ctx.answerCbQuery("古い操作です");return;}
   const values=searchOptions(key);
   if(!Number.isSafeInteger(idx)||idx<0||idx>=values.length){await ctx.answerCbQuery("選択肢が不正です");return;}
   const next=await updateSearch(ctx.from.id,rev,key,setSearchFilter(s.filters,key,values[idx]!));
-  await ctx.answerCbQuery();await show(ctx.telegram,ctx.from.id,next,summary(next)+"\n\n"+key+"を選択（再押下で解除）",options(next,key));
+  await ctx.answerCbQuery();await show(ctx.telegram,ctx.from.id,next,summary(next)+"\n\n"+searchOptionLabel[key]+"を選択（再押下で解除）",options(next,key));
  });
  bot.action(/^search:age:(\d+)$/,async ctx=>{
   if(!dm(ctx))return;
   const rev=Number(ctx.match[1]),s=await getSearchSession(ctx.from.id);
-  if(!s||s.revision!==rev||s.filters.kind!=="profile"){
+  if(!s||s.revision!==rev||!ownsSearchScreen(ctx,s)||s.filters.kind!=="profile"){
    await ctx.answerCbQuery("古い操作です");return;
   }
   const next=await updateSearch(ctx.from.id,rev,"age",s.filters);
@@ -199,7 +204,7 @@ export function registerSearchHandlers(bot:Telegraf){
  bot.action(/^search:ageclear:(\d+)$/,async ctx=>{
   if(!dm(ctx))return;
   const rev=Number(ctx.match[1]),s=await getSearchSession(ctx.from.id);
-  if(!s||s.revision!==rev||s.step!=="age"){await ctx.answerCbQuery("古い操作です");return;}
+  if(!s||s.revision!==rev||!ownsSearchScreen(ctx,s)||s.step!=="age"){await ctx.answerCbQuery("古い操作です");return;}
   const next=await updateSearch(ctx.from.id,rev,"filter",{...s.filters,ageMin:null,ageMax:null});
   await ctx.answerCbQuery();await filter(ctx.telegram,ctx.from.id,next);
  });
@@ -207,7 +212,7 @@ export function registerSearchHandlers(bot:Telegraf){
   if(!dm(ctx))return;
   const rev=Number(ctx.match[1]),kind=ctx.match[2] as "like"|"love";
   const s=await getSearchSession(ctx.from.id);
-  if(!s||s.revision!==rev||s.filters.kind!=="profile"){await ctx.answerCbQuery("古い操作です");return;}
+  if(!s||s.revision!==rev||!ownsSearchScreen(ctx,s)||s.filters.kind!=="profile"){await ctx.answerCbQuery("古い操作です");return;}
   const next=await updateSearch(ctx.from.id,rev,kind,s.filters);
   await ctx.answerCbQuery();await tagCategories(ctx.telegram,ctx.from.id,next,kind);
  });
@@ -216,15 +221,19 @@ export function registerSearchHandlers(bot:Telegraf){
   const rev=Number(ctx.match[1]),kind=ctx.match[2] as "like"|"love",
    category=Number(ctx.match[3]),page=Number(ctx.match[4]);
   const s=await getSearchSession(ctx.from.id);
-  if(!s||s.revision!==rev||s.step!==kind){await ctx.answerCbQuery("古い操作です");return;}
-  await ctx.answerCbQuery();await tagItems(ctx.telegram,ctx.from.id,s,kind,category,page);
+  if(!s||s.revision!==rev||!ownsSearchScreen(ctx,s)||s.step!==kind){await ctx.answerCbQuery("古い操作です");return;}
+  const items=LIKE_CATEGORIES[category]?.items;
+  if(!items||!Number.isSafeInteger(page)||page<0||page>=Math.ceil(items.length/LIKE_PAGE_SIZE)){await ctx.answerCbQuery("古いページです");return;}
+  const next=await updateSearch(ctx.from.id,rev,kind,s.filters);
+  await ctx.answerCbQuery();await tagItems(ctx.telegram,ctx.from.id,next,kind,category,page);
  });
  bot.action(/^search:tagpick:(\d+):(like|love):(\d+):(\d+)$/,async ctx=>{
   if(!dm(ctx))return;
   const rev=Number(ctx.match[1]),kind=ctx.match[2] as "like"|"love",
    category=Number(ctx.match[3]),item=Number(ctx.match[4]);
   const s=await getSearchSession(ctx.from.id);
-  if(!s||s.revision!==rev||s.step!==kind){await ctx.answerCbQuery("古い操作です");return;}
+  if(!s||s.revision!==rev||!ownsSearchScreen(ctx,s)||s.step!==kind){await ctx.answerCbQuery("古い操作です");return;}
+  if(!LIKE_CATEGORIES[category]?.items[item]){await ctx.answerCbQuery("選択肢が不正です");return;}
   const selected=toggleSearchTag(s.filters,kind,category,item);
   const next=await updateSearch(ctx.from.id,rev,kind,selected);
   await ctx.answerCbQuery();
@@ -233,8 +242,9 @@ export function registerSearchHandlers(bot:Telegraf){
  bot.action(/^search:page:(\d+):(\d+)$/,async ctx=>{
   if(!dm(ctx))return;
   const rev=Number(ctx.match[1]),page=Number(ctx.match[2]),s=await getSearchSession(ctx.from.id);
-  if(!s||s.revision!==rev||s.step!=="results"||!Number.isSafeInteger(page)||page>200){await ctx.answerCbQuery("古い操作です");return;}
-  await ctx.answerCbQuery();await results(ctx.telegram,ctx.from.id,s,page);
+  if(!s||s.revision!==rev||!ownsSearchScreen(ctx,s)||s.step!=="results"||!Number.isSafeInteger(page)||page>200){await ctx.answerCbQuery("古い操作です");return;}
+  const next=await updateSearch(ctx.from.id,rev,"results",s.filters);
+  await ctx.answerCbQuery();await results(ctx.telegram,ctx.from.id,next,page);
  });
  bot.on("text",async(ctx,goNext)=>{
   if(!dm(ctx)||ctx.message.text.startsWith("/"))return goNext();
