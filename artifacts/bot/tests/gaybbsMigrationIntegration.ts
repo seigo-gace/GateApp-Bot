@@ -763,6 +763,16 @@ try{
  assert.equal(await currentDmTextOwner(777501),"search");
  await pool.query("INSERT INTO gaybbs_help_sessions(owner_user_id,section,updated_at) VALUES(777501,'home',NOW()+INTERVAL '6 seconds')");
  assert.equal(await currentDmTextOwner(777501),"help");
+ // Reproduce report #43 without using the reporter's identity or messages:
+ // a newer cancelled profile masks the older button-only help session.
+ // We must not silently revive the cancelled profile or older report.
+ await pool.query("UPDATE profile_drafts SET step='cancelled',updated_at=NOW()+INTERVAL '7 seconds' WHERE owner_user_id=777501");
+ assert.equal(await currentDmTextOwner(777501),null);
+ // Explicitly reopening a profile refreshes its owner generation. The
+ // new last-resort DM handler guides the user to that normal entry path.
+ await pool.query("UPDATE profile_drafts SET step='compact',updated_at=NOW()+INTERVAL '8 seconds' WHERE owner_user_id=777501");
+ assert.equal(await currentDmTextOwner(777501),"profile");
+ console.log("GAYBBS_DB_CANCELLED_PROFILE_HELP_MASK_RECOVERY=PASS");
  const profileTopic=await pool.query(
   "INSERT INTO posting_topics(board_key,purpose,chat_id,message_thread_id,title,verified_by,verified_at,enabled) VALUES('area_bbs','profile',-1003847210571,987654,'みんなのプロフ テスト',1,NOW(),TRUE) RETURNING topic_id");
  const profileTopicId=Number(profileTopic.rows[0].topic_id);
