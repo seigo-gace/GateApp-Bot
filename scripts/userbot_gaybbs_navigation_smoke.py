@@ -174,8 +174,27 @@ async def help_case(f):
 
 async def report43_case(f):
     # Dedicated account only; no public post or saved-profile changes.
+    profile_editor=lambda m:sizes(m) in ([3,2,2,2],[3,2,2,2,1]) and "プロフィール｜相手募集と共通入力" in body(m)
     await f.click("操作説明",rb"dm:help",
                   lambda m:rows(m)==HELP_ROWS,"report43_help")
+    await f.click("プロフ",rb"help:topic:[1-9][0-9]*:profile",
+                  lambda m:rows(m)==HELP_DETAIL and "プロフ｜" in body(m),"report43_profile_help")
+    await f.click("▶ この機能を開く",rb"help:open:[1-9][0-9]*:profile",
+                  profile_editor,"report43_profile_open")
+    await f.click("キャンセル",rb"pc:[1-9][0-9]*:cancel",
+                  lambda m:rows(m)==EXPECTED_MENU,"report43_profile_cancel")
+    await f.click("操作説明",rb"dm:help",
+                  lambda m:rows(m)==HELP_ROWS,"report43_help_reopen")
+    await f.click("プロフ",rb"help:topic:[1-9][0-9]*:profile",
+                  lambda m:rows(m)==HELP_DETAIL and "プロフ｜" in body(m),"report43_profile_help2")
+    await f.click("▶ この機能を開く",rb"help:open:[1-9][0-9]*:profile",
+                  profile_editor,"report43_profile_reopen")
+    await f.input("自己紹介\nE2E43\n175 80 40\n報告43プロフ検証",
+                  lambda m:profile_editor(m) and "E2E43" in body(m),"report43_profile_input")
+    await f.click("キャンセル",rb"pc:[1-9][0-9]*:cancel",
+                  lambda m:rows(m)==EXPECTED_MENU,"report43_profile_cleanup")
+    await f.click("操作説明",rb"dm:help",
+                  lambda m:rows(m)==HELP_ROWS,"report43_help_search")
     await f.click("検索/フィルター",rb"help:topic:[1-9][0-9]*:search",
                   lambda m:rows(m)==HELP_DETAIL,"report43_detail")
     old=await f.snapshot()

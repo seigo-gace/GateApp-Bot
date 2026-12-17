@@ -34,6 +34,8 @@ export async function currentDmTextOwner(userId:number):Promise<DmTextOwner|null
      SELECT 'room_host'::text AS module,updated_at,3 AS priority
        FROM room_host_sessions
        WHERE owner_user_id=$1 AND expires_at>NOW()
-   ) candidates ORDER BY updated_at DESC,priority DESC LIMIT 1`,[userId]);
- return result.rows.length?result.rows[0].module as DmTextOwner:null;
+   ) candidates WHERE module IS NOT NULL
+   ORDER BY updated_at DESC,priority ASC LIMIT 1`,[userId]);
+ const module=result.rows[0]?.module;
+ return module?module as DmTextOwner:null;
 }
