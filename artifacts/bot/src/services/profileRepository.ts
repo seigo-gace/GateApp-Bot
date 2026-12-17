@@ -23,6 +23,19 @@ function ownerId(id: number): number {
   if (!Number.isSafeInteger(id) || id <= 0) throw new Error("INVALID_PROFILE_OWNER");
   return id;
 }
+/** Resolve the durable PR reference for save. Partial section saves must not
+ * erase a previously stored PR when the draft JSON omits pr/prRef entirely. */
+async function resolveDraftPrReference(
+  id:number,
+  p:{pr?:string|null;prRef?:string|null},
+  existingPrRef:string|null|undefined,
+):Promise<string|null>{
+ if(p.prRef!==undefined) return p.prRef;
+ if(p.pr===null) return null;
+ if(typeof p.pr==="string"&&p.pr.trim()) return storeProfilePr(id,p.pr.trim());
+ if(p.pr===undefined&&p.prRef===undefined&&existingPrRef) return existingPrRef;
+ return null;
+}
 /** Username is mutable identity metadata, not a profile content revision.
  * An authenticated Telegram actor can update only its own existing record. */
 export async function observeProfileUsername(id:number,username:unknown):Promise<boolean>{
@@ -177,7 +190,8 @@ export async function savePrivateDraft(id: number, revision: number,
     const numberedMedia=numberProfileMedia(p.media);
     const nextMediaId=Math.max(p.mediaNextId??1,...numberedMedia.map(item=>(item.itemId??0)+1),1);
     if(!Number.isSafeInteger(nextMediaId))throw Error("PROFILE_MEDIA_ID_INVALID");
-    const priorIdentity=await client.query("SELECT username FROM profiles WHERE owner_user_id=$1 FOR UPDATE",[id]);
+    const priorIdentity=await client.query("SELECT username,pr_ref FROM profiles WHERE owner_user_id=$1 FOR UPDATE",[id]);
+    const prRef=await resolveDraftPrReference(id,p,priorIdentity.rows[0]?.pr_ref??null);
     const saved = await client.query(
       `INSERT INTO profiles (owner_user_id,nickname,username,height_cm,weight_kg,age,position,hair,body,region,area,pr,pr_ref,media_next_id,profile_context,status)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULL,$12,$13,$14::jsonb,'private')
@@ -190,7 +204,7 @@ export async function savePrivateDraft(id: number, revision: number,
          revision=profiles.revision+1,updated_at=NOW()
        WHERE profiles.status IN ('private','published')
        RETURNING nickname,username,height_cm,weight_kg,age,position,hair,body,region,area,pr,pr_ref,media_next_id,profile_context,status,revision`,
-      [id,p.nickname,username,p.heightCm,p.weightKg,p.age,p.position,p.hair??null,p.body??null,p.region??null,p.area??null,p.prRef??null,nextMediaId,context,contextProvided]
+      [id,p.nickname,username,p.heightCm,p.weightKg,p.age,p.position,p.hair??null,p.body??null,p.region??null,p.area??null,prRef,nextMediaId,context,contextProvided]
     );
     if (!saved.rows.length) throw new Error("PROFILE_SAVE_NOT_ALLOWED");
     if(priorIdentity.rows.length===1&&priorIdentity.rows[0].username!==username)

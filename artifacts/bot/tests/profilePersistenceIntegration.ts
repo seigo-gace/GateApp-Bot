@@ -105,6 +105,14 @@ try{
   assert.deepEqual(actual.loveTags,full.loveTags,step+":love");
  }
  process.stdout.write("PROFILE_ALL_SECTION_SQL_ROUNDTRIP=PASS\\n");
+ const keepPr=await getProfile(id);
+ const hairOnly=await putDraft(id,"hair",{
+  nickname:keepPr!.nickname,heightCm:keepPr!.heightCm,weightKg:keepPr!.weightKg,
+  age:keepPr!.age,position:keepPr!.position,hair:"七分刈り",
+ });
+ const afterHair=await savePrivateDraft(id,hairOnly.revision,"test_user_123");
+ assert.equal(afterHair.pr,base.pr,"appearance-only saves must not erase stored PR");
+ process.stdout.write("PROFILE_PR_PRESERVED_ON_PARTIAL_SAVE=PASS\\n");
  // Public deep-links are stable for a single publication and invisible before
  // actual published state + revision + verified Topic publication evidence.
  const current=await getProfile(id);

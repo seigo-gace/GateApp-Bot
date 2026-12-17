@@ -4,6 +4,7 @@ import {compactProfileRows,sourceData,compactProfilePublicationDigest} from "../
 import {sendProfileAlbum} from "../src/bot/profileViewerHandlers.js";
 import {PROFILE_ALBUM_LIMIT,appendProfileMedia,numberProfileMedia} from "../src/services/profileMedia.js";
 import {renderPublicProfile} from "../src/services/profileCore.js";
+import {parseRecruitmentMessage} from "../src/services/recruitmentCompose.js";
 
 const draft=(mode:"manual"|"saved"="manual")=>({
  step:"compact" as const,revision:8,
@@ -55,6 +56,15 @@ test("five Telegram media references form a single private album rather than ind
  await sendProfileAlbum(telegram as any,123,{media:media.slice(0,1)} as any);
  assert.equal(calls[1][0],"photo");
 });
+test("four-line compact input maps the final line to the published PR field",()=>{
+ const input=parseRecruitmentMessage("自己紹介\nゼロ\n175 80 40\n4行目PRが掲示板へ載る",false);
+ const out=renderPublicProfile({
+  title:input.title,nickname:input.nickname!,heightCm:input.heightCm!,weightKg:input.weightKg!,
+  age:input.age!,position:"タチ",pr:input.body,
+ });
+ assert.match(out,/PR：4行目PRが掲示板へ載る/);
+});
+
 test("stored recruitment-like profile fields are escaped and remain separate from Like/Love",()=>{
  const out=renderPublicProfile({
   title:"<b>自己紹介</b>",nickname:"ゼロ",heightCm:175,weightKg:80,age:40,position:"タチ",
