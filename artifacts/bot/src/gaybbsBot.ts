@@ -48,6 +48,7 @@ import {suppressAreaCommandMenu,GAY_BOARD_CHAT_ID,VIDEO_CHAT_CHAT_ID,
 import {handleOnlineGateStart,registerOnlineGateCheckHandler} from "./services/onlineGateAccess.js";
 import {pool,configureGaybbsDatabaseWaits} from "./db/index.js";
 import {registerBugReportHandlers,startBugReport,startBugReportDeliveryWorker} from "./bot/bugReportHandlers.js";
+import {registerUnclaimedDmTextHandlers} from "./bot/unclaimedDmTextHandlers.js";
 import {startTumblrBridge} from "./services/tumblrBridgeServer.js";
 import { handleTumblrEntryStart } from "./services/tumblrGateEntry.js";
 import {
@@ -324,6 +325,8 @@ async function main():Promise<void>{
  registerRoomHandlers(bot);
  registerGayBbsApprovalHandlers(bot);
  registerOnlineGateCheckHandler(bot);
+ // Last private-text handler: explain unsaved input instead of silently ignoring it.
+ registerUnclaimedDmTextHandlers(bot);
  let maintenance:Promise<void>|undefined;
  const maintainMenus=async()=>{
  try{
