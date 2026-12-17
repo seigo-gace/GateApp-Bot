@@ -82,6 +82,12 @@ def main() -> int:
             print("USERBOT_TEST_RESULT=FAIL")
             print("USERBOT_TEST_ERROR=" + re.sub(r"[^A-Z0-9_]", "_", str(result.get("error", "CONTRACT_MISMATCH")).upper())[:128])
             return 1
+        if args.action == "health":
+            fingerprint = result.get("account_fingerprint")
+            if (result.get("authorized") is not True or result.get("connected") is not True
+                    or not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{16}", fingerprint)):
+                raise RuntimeError("USERBOT_HEALTH_EVIDENCE_INCOMPLETE")
+            print("USERBOT_ACCOUNT_FINGERPRINT=" + fingerprint)
         print("USERBOT_TEST_RESULT=PASS")
         print("USERBOT_TEST_ACTION=" + args.action)
         if args.action == "topic_entry_audit":
