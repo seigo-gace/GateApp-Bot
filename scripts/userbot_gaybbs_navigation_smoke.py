@@ -45,7 +45,7 @@ SEARCH_CHOICE_CASES=frozenset("search_choice_"+kind+"_"+key for kind in ("profil
 # Adopted search catalog snapshot (source: profileLike.ts at d34bc0a65e7d74c5cfb449bc19a800836c6ea294).
 SEARCH_TAG_CATALOG=[{"name":"エロワード","items":["変態","ド変態","生交尾","淫乱","ド淫乱","ドスケベ","ガッツリ","汗だく","アへ顔","淫語","モロ感"]},{"name":"パーツ","items":["乳首","ペニス","デカマラ","ドリチン","包茎","ズルムケ","亀頭","アナル","首","頭","背中","胸筋","腹筋","お尻","足","ふともも","腕","二の腕","胸毛","毛深い","体毛薄い","パイパン"]},{"name":"プレイ","items":["やり目","即やり","エロ友","飲み/飯","旅行","言葉攻め","SM","ドS","ドM","調教","拘束","目隠し","縛られたい[緊縛]","縛りたい[緊縛]","廻したい","廻されたい","攻めたい","攻められたい","攻め合い","掘りたい","掘られたい","掘り合い","ケツなし","バニラ","イチャイチャ","サシ","3p/4p","複数","乱交","見せ合い","露出/野外","ハッテン場","目隠し待機","場所あり","場所なし","移動可","足あり","キス","フェラ","イマラチオ","ガン掘り","タフマン","種付け","電マ","玩具","張り型","ディルド","亀頭責め","乳首責め","フィスト","二本挿し","三連結","スカトロ","ション浣"]},{"name":"雰囲気/外見","items":["年上好き","老け専","年下好き","同年代","若専","誰専","デブ専","細専","ガタイ専","チビ専","イカニモ系","イモ系","リーマン","体育会系","兄貴系","ヤンチャ系","イカツイ系","ウルフ系","コング系","犬顔","猿顔","猫顔","女装","NH","男の娘"]},{"name":"着衣/装備","items":["コックリング","ケツワレ","競パン","六尺","ラグパン","シングレット","エロ下着","スポユニ","スーツ","制服","作業着","ハーネス","全頭マスク","犬マスク","アイマスク","拘束具"]},{"name":"性感帯","items":["乳首","ペニス","亀頭","アナル","口","耳","首","胸","お腹","お尻","足","腕"]}]
 SEARCH_TAG_CASES=frozenset("search_tag_"+kind+"_"+str(i)+"_"+str(p) for kind in ("like","love") for i,c in enumerate(SEARCH_TAG_CATALOG) for p in range((len(c["items"])+11)//12))
-CASES=frozenset(("help","search","profile","utilities","recruit","profile_fixture"))|TAG_CASES|CHOICE_CASES|HELP_OPEN_CASES|SEARCH_CHOICE_CASES|SEARCH_TAG_CASES
+CASES=frozenset(("help","search","profile","utilities","recruit","profile_fixture","report43"))|TAG_CASES|CHOICE_CASES|HELP_OPEN_CASES|SEARCH_CHOICE_CASES|SEARCH_TAG_CASES
 TEST_TITLE="E2E動作検証（未投稿）"
 TEST_PROFILE_TITLE="E2E専用プロフィール（非公開）"
 
@@ -171,6 +171,29 @@ async def help_case(f):
         callback(f.screen,"▶ この機能を開く",rb"help:open:[1-9][0-9]*:"+key.encode())
         await f.click("↩ 操作説明へ戻る",rb"help:home:[1-9][0-9]*",home,"help_back_"+key)
     await f.click("戻る",rb"help:back:[1-9][0-9]*",lambda m:rows(m)==EXPECTED_MENU,"help_back_posting")
+
+async def report43_case(f):
+    # Dedicated account only; no public post or saved-profile changes.
+    await f.click("操作説明",rb"dm:help",
+                  lambda m:rows(m)==HELP_ROWS,"report43_help")
+    await f.click("検索/フィルター",rb"help:topic:[1-9][0-9]*:search",
+                  lambda m:rows(m)==HELP_DETAIL,"report43_detail")
+    old=await f.snapshot()
+    sent=await f.client.send_message(f.bot,"E2E報告43検証")
+    await f.wait(old,lambda m:rows(m)==EXPECTED_MENU and "保存・反映されていません" in body(m))
+    if await f.client.get_messages(f.bot,ids=sent.id) is None:
+        raise RuntimeError("REPORT43_UNCLAIMED_INPUT_LOST")
+    f.steps.append("report43_unclaimed_preserved")
+    home=lambda m:sizes(m)==SEARCH_HOME and "🎛 詳細フィルター" in labels(m)
+    await f.click("検索/フィルター",rb"dm:search",home,"report43_editor")
+    await f.click("条件クリア",rb"search:clear:[1-9][0-9]*",home,"report43_clear")
+    await f.click("🔍 キーワード検索",rb"search:keyword:[1-9][0-9]*",
+                  lambda m:"80文字以内" in body(m),"report43_prompt")
+    await f.input("E2E報告43検証",lambda m:home(m) and "キーワード：E2E報告43検証" in body(m),"report43_input")
+    await f.click("条件クリア",rb"search:clear:[1-9][0-9]*",
+                  lambda m:home(m) and "キーワード：指定なし" in body(m),"report43_cleanup")
+    await f.click("↩ 戻る",rb"search:back:[1-9][0-9]*",
+                  lambda m:rows(m)==EXPECTED_MENU,"report43_back")
 
 async def help_open_case(f,case):
     key=case.removeprefix("help_open_")
@@ -611,7 +634,7 @@ async def run(client:Any,case="search"):
             await search_tag_case(f,case)
         else:
             await {"help":help_case,"search":search_case,"profile":profile_case,"utilities":utilities_case,
-                   "recruit":recruit_case,"profile_fixture":profile_fixture_case}[case](f)
+                   "recruit":recruit_case,"profile_fixture":profile_fixture_case,"report43":report43_case}[case](f)
         return {"status":"PASS","case":case,"steps":f.steps,"no_public_post":True}
     except Exception as exc:
         safe={"OBSERVED_CALLBACK_MISSING_OR_AMBIGUOUS","DUPLICATE_FRESH_SCREEN","PREVIOUS_SCREEN_NOT_REMOVED",
