@@ -846,7 +846,9 @@ class GaybbsSearchNavigationDispatchTests(unittest.TestCase):
         self.assertRegex(a["account_fingerprint"],r"^[a-f0-9]{16}$")
         self.assertEqual(a["account_fingerprint"],b["account_fingerprint"])
         self.assertEqual(a["gaybbs_acceptance_protocol"],1)
-        self.assertEqual(a["gaybbs_action_count"],101)
+        self.assertEqual(a["gaybbs_action_count"],102)
+        from userbot_resident_ipc import ACTIONS
+        self.assertIn("gaybbs_report43_smoke", ACTIONS)
         self.assertNotIn("12345",a["account_fingerprint"])
 
 class GaybbsNavigationCoverageTests(unittest.TestCase):
