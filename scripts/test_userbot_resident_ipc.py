@@ -95,6 +95,29 @@ class PostingMenuContractTests(unittest.TestCase):
         self.assertEqual(EXPECTED_MENU, product_menu)
 
 
+class HealthClientEvidenceTests(unittest.TestCase):
+    def test_cli_requires_connected_authorized_fingerprint(self):
+        import contextlib
+        import io
+        from unittest.mock import AsyncMock
+        import userbot_test_client as cli
+        good = {"status": "PASS", "authorized": True, "connected": True,
+                "account_fingerprint": "0123456789abcdef"}
+        cases = [(good, 0), ({**good, "connected": False}, 2),
+                 ({**good, "authorized": False}, 2),
+                 ({**good, "account_fingerprint": None}, 2),
+                 ({**good, "account_fingerprint": "invalid"}, 2)]
+        for result, expected in cases:
+            with self.subTest(result=result):
+                output = io.StringIO()
+                with patch("sys.argv", ["userbot_test_client.py", "health"]), \
+                     patch.object(cli, "invoke", new=AsyncMock(return_value=result)), \
+                     contextlib.redirect_stdout(output):
+                    self.assertEqual(cli.main(), expected)
+                self.assertEqual("USERBOT_TEST_RESULT=PASS" in output.getvalue(), expected == 0)
+                self.assertEqual("USERBOT_ACCOUNT_FINGERPRINT=" in output.getvalue(), expected == 0)
+
+
 class ResidentSafetyTests(unittest.TestCase):
     def test_health_only_reads_authorization(self):
         c = MockClient()
