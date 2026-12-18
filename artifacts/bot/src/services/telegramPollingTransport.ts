@@ -6,6 +6,7 @@
 import https from "node:https";
 import type {ClientRequest,IncomingMessage,RequestOptions} from "node:http";
 import {TelegramError,type Telegram} from "telegraf";
+import {gaybbsErrorDiagnostic} from "./runtimeReliability.js";
 
 type Request=(url:URL,options:RequestOptions,callback:(response:IncomingMessage)=>void)=>ClientRequest;
 type Signal=Pick<AbortSignal,"aborted"|"addEventListener"|"removeEventListener">;
@@ -27,7 +28,11 @@ export function pollApiRequest(token:string,method:PollMethod,payload:Record<str
    if(err)reject(err);else resolve(value);
   };
   const abort=()=>{finish(namedError("AbortError","Polling stopped"));req?.destroy();};
-  const transportError=()=>finish(namedError("FetchError","Telegram polling transport failed"));
+  const transportError=(cause?:unknown)=>{
+   const code=cause&&typeof cause==="object"&&"code" in cause?(cause as {code?:unknown}).code:undefined;
+   const failure=namedError("FetchError","Telegram polling transport failed");
+   finish(Object.assign(failure,{code}));
+  };
   try{
    req=request(new URL("https://api.telegram.org/bot"+token+"/"+method),{
     method:"POST",family:4,agent:false,headers:{"content-type":"application/json","content-length":Buffer.byteLength(body)}
@@ -48,14 +53,29 @@ export function pollApiRequest(token:string,method:PollMethod,payload:Record<str
        finish(new TelegramError({error_code:code,description:"Telegram polling API error",
         ...(Number.isFinite(retry)&&retry>0?{parameters:{retry_after:retry}}:{})}));return;
       }
-      if(method==="getUpdates"&&!Array.isArray(j.result)){transportError();return;}
+      // Never pass an invalid batch to Telegraf: it advances the offset
+      // using the final update_id and concurrent handlers share that identity.
+      if(method==="getUpdates"){
+       if(!Array.isArray(j.result)){transportError();return;}
+       // The requested offset is the first eligible update, not merely a hint.
+       // Reject stale batches before Telegraf can dispatch or rewind its offset.
+       const offset=typeof payload.offset==="number"&&Number.isSafeInteger(payload.offset)?payload.offset:0;
+       let previous=Math.max(0,offset-1);
+       for(const update of j.result){
+        const id=update?.update_id;
+        if(!Number.isSafeInteger(id)||id<=previous||id>=Number.MAX_SAFE_INTEGER){
+         transportError();return;
+        }
+        previous=id;
+       }
+      }
       if(method==="deleteWebhook"&&j.result!==true){transportError();return;}
       finish(null,j.result);
      }catch{transportError();}
     });
    });
    req.on("error",transportError);
-   timer=setTimeout(()=>{transportError();req?.destroy();},timeout);
+   timer=setTimeout(()=>{transportError({code:"ETIMEDOUT"});req?.destroy();},timeout);
    signal?.addEventListener("abort",abort,{once:true});
    if(signal?.aborted){abort();return;}
    req.end(body);
@@ -71,12 +91,18 @@ export function installPollingTransport(telegram:Telegram,token:string,request:R
  telegram.callApi=(async(method:string,payload:Record<string,unknown>,options?:{signal?:Signal})=>{
   if(method!=="getUpdates"&&method!=="deleteWebhook")return original(method,payload,options);
   let result:unknown;
-  try{result=await pollApiRequest(token,method,payload,options?.signal,request);}
+  // Confirm initial readiness and recovery with a short receive. Telegraf
+  // owns retries/backoff (including 429), and keeps the original offset.
+  // A healthy empty response proves recovery without another 50s idle wait.
+  const firstTimeout=Number(payload.timeout);
+  const actual=method==="getUpdates"&&(!ready||consecutiveFailures>0)&&Number.isFinite(firstTimeout)&&firstTimeout>5
+    ?{...payload,timeout:5}:payload;
+  try{result=await pollApiRequest(token,method,actual,options?.signal,request);}
   catch(error){
    if(method==="getUpdates"&&!options?.signal?.aborted){
     consecutiveFailures++;
     if(error instanceof TelegramError&&error.code===429)retryUntil=Date.now()+1000*(error.parameters?.retry_after??5);
-    console.error("GAYBBS_POLLING_FAILURE count="+consecutiveFailures+" since_success_ms="+(Date.now()-lastSuccess),error instanceof Error?error.name:"unknown");
+    console.error("GAYBBS_POLLING_FAILURE count="+consecutiveFailures+" since_success_ms="+(Date.now()-lastSuccess),gaybbsErrorDiagnostic(error));
    }
    throw error;
   }

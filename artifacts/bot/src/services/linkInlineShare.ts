@@ -1,21 +1,31 @@
 /** Registered inline sharing of the existing link-button post source.
  * Same owner, data model, URL validation and Telegram IDs; no second publisher.
  */
-import {randomBytes} from "node:crypto";
+import {randomBytes,createHash} from "node:crypto";
 import {pool} from "../db/index.js";
+import {approvedCampaignEntities} from "./telegramDispatcher.js";
 import {validateLinkDraft,type LinkDraft} from "./linkButtonDomain.js";
 import {linkRichPublication,linkUrlKeyboardRows} from "./linkRichPreview.js";
 
 export type LinkShareReceipt={code:string;sourceId:string};
-export type LinkInlinePost={ownerId:number;sourceId:string;draft:LinkDraft};
+export type LinkInlinePost={ownerId:number;sourceId:string;draft:LinkDraft;campaign?:boolean};
 
-export async function registerLinkShare(ownerId:number,revision:number,draft:LinkDraft):
- Promise<LinkShareReceipt>{
+export async function registerLinkShare(ownerId:number,revision:number,draft:LinkDraft):Promise<LinkShareReceipt>{
+ return registerShare(ownerId,revision,draft);
+}
+export function campaignShareCode(link:string):string{
+ if(!/^[A-Za-z0-9_-]{24}$/.test(link))throw Error("LINK_CAMPAIGN_INVALID");
+ return createHash("sha256").update("campaign-share:"+link).digest("base64url").slice(0,24);
+}
+export async function registerCampaignLinkShare(ownerId:number,link:string,draft:LinkDraft):Promise<LinkShareReceipt>{
+ return registerShare(ownerId,1,draft,link);
+}
+async function registerShare(ownerId:number,revision:number,draft:LinkDraft,campaignLink?:string):Promise<LinkShareReceipt>{
  if(!Number.isSafeInteger(ownerId)||ownerId<=0||
   !Number.isSafeInteger(revision)||revision<=0)throw Error("LINK_OWNER_REVISION_INVALID");
  validateLinkDraft(draft);
- const key="link:"+ownerId+":"+revision;
- const code=randomBytes(18).toString("base64url");
+ const key=campaignLink?"campaign-share:"+campaignLink:"link:"+ownerId+":"+revision;
+ const code=campaignLink?campaignShareCode(campaignLink):randomBytes(18).toString("base64url");
  const media=draft.media??null;
  const q=await pool.query(
   `INSERT INTO link_button_posts
@@ -23,12 +33,16 @@ export async function registerLinkShare(ownerId:number,revision:number,draft:Lin
      media_caption,caption_above,share_code,media_extras)
    VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10,$11::jsonb)
    ON CONFLICT(request_key) DO UPDATE SET
-     request_key=EXCLUDED.request_key
+     request_key=EXCLUDED.request_key,
+     content=CASE WHEN $12::boolean THEN EXCLUDED.content ELSE link_button_posts.content END,
+     buttons=CASE WHEN $12::boolean THEN EXCLUDED.buttons ELSE link_button_posts.buttons END
+   WHERE link_button_posts.owner_user_id=EXCLUDED.owner_user_id
+     AND (NOT $12::boolean OR (link_button_posts.share_code=EXCLUDED.share_code AND link_button_posts.status='draft'))
    RETURNING link_post_id,owner_user_id,content,buttons,columns,media_kind,
      media_file_id,media_caption,caption_above,share_code,media_extras`,
   [key,ownerId,draft.text,JSON.stringify(draft.buttons),draft.columns,
    media?.type??null,media?.fileId??null,media?.caption??null,draft.captionAbove===true,code,
-   JSON.stringify(draft.mediaExtras??[])]);
+   JSON.stringify(draft.mediaExtras??[]),!!campaignLink]);
  if(q.rows.length!==1)throw Error("LINK_SHARE_REGISTER_UNCONFIRMED");
  const row=q.rows[0];
  const persisted:LinkDraft={text:String(row.content),buttons:row.buttons,
@@ -90,12 +104,12 @@ export async function updateLinkShare(ownerId:number,code:string,draft:LinkDraft
 }
 
 export async function readLinkShare(ownerId:number,code:string):Promise<LinkInlinePost|null>{
- if(!Number.isSafeInteger(ownerId)||ownerId<=0||
-   !/^[A-Za-z0-9_-]{24}$/.test(code))return null;
+ const isCampaign=/^cs_[A-Za-z0-9_-]{24}$/.test(code);
+ if(!Number.isSafeInteger(ownerId)||ownerId<=0||(!isCampaign&&!/^[A-Za-z0-9_-]{24}$/.test(code)))return null;
  const q=await pool.query(
   `SELECT link_post_id,owner_user_id,content,buttons,columns,media_kind,
       media_file_id,media_caption,caption_above,media_extras FROM link_button_posts
-    WHERE owner_user_id=$1 AND share_code=$2 AND status='draft'`,[ownerId,code]);
+    WHERE share_code=$2 AND status='draft' AND (($3=FALSE AND owner_user_id=$1 AND request_key NOT LIKE 'campaign-share:%') OR ($3=TRUE AND request_key LIKE 'campaign-share:%' AND NOT EXISTS(SELECT 1 FROM tumblr_entry_links l WHERE request_key='campaign-share:'||l.link_id AND l.closed_at IS NOT NULL)))`,[ownerId,isCampaign?code.slice(3):code,isCampaign]);
  if(q.rows.length!==1)return null;
  const row=q.rows[0];
  const draft:LinkDraft={text:row.content,buttons:row.buttons,columns:Number(row.columns) as 1|2|3,
@@ -104,7 +118,7 @@ export async function readLinkShare(ownerId:number,code:string):Promise<LinkInli
    mediaExtras:Array.isArray(row.media_extras)?row.media_extras:[],
    captionAbove:row.caption_above===true};
  validateLinkDraft(draft);
- return {sourceId:String(row.link_post_id),ownerId,draft};
+ return {sourceId:String(row.link_post_id),ownerId,draft,campaign:isCampaign};
 }
 
 /** The inline result is the SAME Rich Message shown in the final-preview body.
@@ -117,7 +131,7 @@ export function linkInlineResult(post:LinkInlinePost):Record<string,unknown>{
   type:"article",id:"link_"+sourceId,
   title:draft.text.slice(0,80)||"🔗 リンク投稿",
   description:"登録済み投稿をそのまま共有します",
-  input_message_content:{rich_message:linkRichPublication(draft)},
+  input_message_content:post.campaign&&approvedCampaignEntities(draft.text)?{message_text:draft.text,entities:approvedCampaignEntities(draft.text)}:{rich_message:linkRichPublication(draft)},
   reply_markup:{inline_keyboard:linkUrlKeyboardRows(draft)},
  };
 }

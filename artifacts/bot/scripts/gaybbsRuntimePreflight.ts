@@ -3,6 +3,7 @@
  * Must run only in an authorized Bot container with its own Telegram secret.
  */
 import "dotenv/config";
+import {readGaybbsProductionConfigIssues} from "../src/services/gaybbsProductionConfig.js";
 import { readConfiguredBotToken } from "../src/config/botToken.js";
 
 const BOARDS = {
@@ -66,8 +67,13 @@ async function main(): Promise<number> {
       if (state !== "ADMIN_AND_INVITE") allReady = false;
     }
     console.log("GROUPS_READY=" + (allReady ? "YES" : "NO"));
-    status = allReady ? "PASS" : "PARTIAL";
-    error = allReady ? "NONE" : "GROUP_MEMBERSHIP_OR_RIGHTS_NOT_READY";
+    const issues=process.argv.includes("--production-feature-config")?readGaybbsProductionConfigIssues():[];
+    if(process.argv.includes("--production-feature-config")){
+      console.log("PRODUCTION_FEATURE_CONFIG="+(issues.length?"DRIFT":"PASS"));
+      if(issues.length)console.log("PRODUCTION_FEATURE_ISSUES="+issues.join(","));
+    }
+    status = allReady && !issues.length ? "PASS" : "PARTIAL";
+    error = !allReady ? "GROUP_MEMBERSHIP_OR_RIGHTS_NOT_READY" : issues.length ? "PRODUCTION_FEATURE_CONFIG_DRIFT" : "NONE";
   } catch {
     // Never show exceptions: network exceptions can include the credential URL.
   }

@@ -18,6 +18,33 @@ def png():
     raw=b"".join(b"\x00"+b"\x32\x98\xde"*w for _ in range(h))
     return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b"")
 
+def registered_copy_code(receipt):
+    """Read the actual Telegram native copy button, not the client's text projection.
+    A RichMessage may not populate raw_text or rich_message in the installed SDK.
+    Never log the code; callers compare it in memory only.
+    """
+    markup = getattr(receipt, "reply_markup", None)
+    matches = []
+    for row in getattr(markup, "rows", ()) or ():
+        for button in getattr(row, "buttons", ()) or ():
+            if "登録コードをコピー" not in str(getattr(button, "text", "")):
+                continue
+            # Telethon 1.45.0 exposes KeyboardButton(text, type, style)
+            # and InlineButtonTypeCopy(copy_text), unlike older flat TL types.
+            action = getattr(button, "type", None)
+            if action is not None:
+                if type(action).__name__ != "InlineButtonTypeCopy":
+                    continue
+                value = getattr(action, "copy_text", None)
+            else:
+                value = getattr(button, "copy_text", None)
+            if not isinstance(value, str):
+                continue
+            match = re.fullmatch(r"@GayBBS_bot ([A-Za-z0-9_-]{24})", value)
+            if match:
+                matches.append(match.group(1))
+    return matches[0] if len(matches) == 1 else None
+
 async def _run(client,trace):
     bot=await client.get_entity("GayBBS_bot")
     if not getattr(bot,"bot",False):
@@ -72,7 +99,7 @@ async def _run(client,trace):
     t=mark()
     await preview.click(text="登録")
     receipt=await latest(lambda m:any("登録コードをコピー" in b for b in labels(m)),t)
-    code=re.search(r"@GayBBS_bot ([A-Za-z0-9_-]{24})",(receipt.raw_text or "")+" "+str(getattr(receipt,"rich_message",None) or ""))
+    code=registered_copy_code(receipt)
     if not code:
         raise RuntimeError("LINK_PHOTO_REGISTERED_CODE_MISSING")
     trace["stage"]="edit"
@@ -85,7 +112,7 @@ async def _run(client,trace):
     t=mark()
     await reopened.click(text="登録")
     final=await latest(lambda m:any("登録コードをコピー" in b for b in labels(m)),t)
-    if code.group(1) not in ((final.raw_text or "")+" "+str(getattr(final,"rich_message",None) or "")):
+    if registered_copy_code(final) != code:
         raise RuntimeError("LINK_PHOTO_EDIT_CODE_CHANGED")
     return {"status":"PASS","photo_received":True,
             "caption_input_sent":True,"preview_ready":True,

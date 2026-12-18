@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {registerProfileHandlers} from "../src/bot/profileHandlers.js";
 import {readFileSync} from "node:fs";
 
-function fixture(compactExit?: Parameters<typeof registerProfileHandlers>[3]) {
+function fixture(compactExit?: Parameters<typeof registerProfileHandlers>[3],compactRefresh?: Parameters<typeof registerProfileHandlers>[4]) {
   const handlers = new Map<string, Function>();
   let draft: any = null;
   let profile: any = null;
@@ -14,6 +14,7 @@ function fixture(compactExit?: Parameters<typeof registerProfileHandlers>[3]) {
   let lastScreenId:number|null=null;
   const sent: any[] = [];
   let deleteInputFails = false;
+  let failAcknowledgement=false,failEdit=false;
   let postingMenuUrl:string|null="https://t.me/c/3847210571/501";
   const repo = {
     async getDraft() { return draft; },
@@ -50,7 +51,7 @@ function fixture(compactExit?: Parameters<typeof registerProfileHandlers>[3]) {
     action(k: any, fn: Function) { handlers.set(k instanceof RegExp ? "action:" + k.source : "action:" + k, fn); },
     on(k: string, fn: Function) { handlers.set("on:" + k, fn); },
   };
-  registerProfileHandlers(bot as any, repo as any, async () => draft ? "profile" : null, compactExit);
+  registerProfileHandlers(bot as any, repo as any, async () => draft ? "profile" : null, compactExit, compactRefresh);
   function ctx(message = "") {
     return {
       chat: {type: "private", id: 4321}, from: {id: 4321, username: "valid_user"},
@@ -62,8 +63,8 @@ function fixture(compactExit?: Parameters<typeof registerProfileHandlers>[3]) {
       },
       deleteMessage: async ()=>{sent.push(["input-delete",123]);if(deleteInputFails)throw Error("Telegram rejected deletion");},
       reply: async (...args: any[]) => { sent.push(["reply", ...args]); return {message_id: ++screenId}; },
-      editMessageText: async (...args: any[]) => { sent.push(["edit", ...args]); },
-      answerCbQuery: async (...args: any[]) => { sent.push(["answer", ...args]); },
+      editMessageText: async (...args: any[]) => { if(failEdit){failEdit=false;throw Error("TEST_EDIT_FAILED");}sent.push(["edit", ...args]); },
+      answerCbQuery: async (...args: any[]) => { if(failAcknowledgement){failAcknowledgement=false;throw Error("query is too old");}sent.push(["answer", ...args]); },
     };
   }
   const action = (key: string, values: string[] = []) => {
@@ -75,6 +76,8 @@ function fixture(compactExit?: Parameters<typeof registerProfileHandlers>[3]) {
   const start = () => handlers.get("command:profile")!(ctx());
   return {handlers, repo, ctx, sent, action, send, start,
     failDelete() {deleteInputFails=true;},
+    failNextAck(){failAcknowledgement=true;},
+    failNextEdit(){failEdit=true;},
     withoutMenu(){postingMenuUrl=null;},
     get draft() {return draft;},
     get profile() {return profile;},
@@ -816,7 +819,7 @@ test("production retired-profile route leaves every shared appearance action rea
   assert.equal(route.test(value),false,value);
  }
  for(const value of ["pf:restart","pf:edit:basic","pf:overview:8:basic"])assert.equal(route.test(value),true,value);
- assert.match(source,/registerProfileHandlers\(bot,undefined,undefined,returnFromCompactAppearance\)/);
+ assert.match(source,/registerProfileHandlers\(bot,undefined,undefined,returnFromCompactAppearance,refreshCompactProfileScreen\)/);
 });
 test("compact appearance Back and Save delegate with the full draft and reject stale revisions",async()=>{
  const calls:any[]=[];
@@ -829,4 +832,86 @@ test("compact appearance Back and Save delegate with the full draft and reject s
  await f.action(String.raw`^pf:section:(\d+):save$`,[String(d.revision)]);
  assert.deepEqual(calls,[{data,save:false},{data,save:true}]);
  assert.equal(f.saves,0,"legacy persistence must not run");
+});
+
+test("expired acknowledgement cannot strand the appearance screen at the old revision",async()=>{
+ const f=fixture();
+ await f.start();await f.send("ゼロ\n175 80 40");
+ await f.action(positionAction,[String(f.draft.revision),"5"]);
+ await f.action(overviewAction,[String(f.draft.revision),"appearance"]);
+ await f.action(appearanceOpen,[String(f.draft.revision),"h"]);
+ f.failNextAck();
+ await f.action(appearanceAction,[String(f.draft.revision),"h","1"]);
+ assert.equal(f.draft.data.hair,"短髪");
+ assert.equal(f.sent.at(-1)[0],"edit");
+ assert.ok(f.sent.at(-1)[2].reply_markup.inline_keyboard.flat().some((b:any)=>b.callback_data==="pf:ap:"+f.draft.revision+":back"));
+ f.failNextAck();
+ await f.action(appearanceBack,[String(f.draft.revision)]);
+ assert.equal(f.draft.step,"appearance");
+ assert.equal(f.sent.at(-1)[0],"edit");
+});
+test("failed appearance edit recovers old same-screen keyboard without repeating selection",async()=>{
+ const f=fixture();await f.start();await f.send("ゼロ\n175 80 40");
+ await f.action(positionAction,[String(f.draft.revision),"5"]);
+ await f.action(overviewAction,[String(f.draft.revision),"appearance"]);
+ await f.action(appearanceOpen,[String(f.draft.revision),"h"]);
+ const before=f.draft.revision;
+ f.failNextEdit();
+ await assert.rejects(f.action(appearanceAction,[String(before),"h","1"]),/TEST_EDIT_FAILED/);
+ const committed=f.draft.revision;
+ assert.equal(f.draft.data.hair,"短髪");
+ const stale=f.ctx();stale.callbackQuery.message.message_id=f.draft.data.screenMessageId;
+ stale.match=["",String(before),"h","1"];
+ await f.handlers.get("action:"+appearanceAction)!(stale);
+ assert.equal(f.draft.revision,committed);
+ assert.equal(f.draft.data.hair,"短髪");
+ assert.equal(f.sent.at(-1)[0],"edit");
+ await f.action(appearanceBack,[String(committed)]);
+ assert.equal(f.draft.step,"appearance");
+});
+
+test("stale appearance Back refreshes committed compact state without repeating the transition",async()=>{
+ let f:ReturnType<typeof fixture>;
+ let refreshed=0,exits=0;
+ f=fixture(async(_ctx,d)=>{
+  exits++;
+  await f.repo.putDraft(4321,"compact",d.data,d.revision);
+  throw Error("TEST_COMPACT_RENDER_FAILED");
+ },async(_ctx,d)=>{
+  refreshed++;
+  assert.equal(d.step,"compact");
+  assert.equal(d.data.hair,"短髪");
+ });
+ await f.repo.putDraft(4321,"appearance",{compactOrigin:"profile",screenMessageId:99,hair:"短髪"});
+ const revision=f.draft.revision;
+ await assert.rejects(f.action(appearanceBack,[String(revision)]),/TEST_COMPACT_RENDER_FAILED/);
+ const committed=f.draft.revision;
+ await f.action(appearanceBack,[String(revision)]);
+ assert.equal(refreshed,1);
+ assert.equal(exits,1);
+ assert.equal(f.draft.revision,committed);
+});
+
+test("production appearance Back migrates a legacy draft to the current compact editor",async()=>{
+ let restored=false;
+ const f=fixture(async(_ctx,d,save)=>{
+  assert.equal(save,false);
+  assert.equal(d.data.compactOrigin,"profile");
+  assert.equal(d.data.hair,"短髪");
+  restored=true;
+ });
+ await f.repo.putDraft(4321,"appearance",{screenMessageId:99,hair:"短髪"});
+ await f.action(appearanceBack,[String(f.draft.revision)]);
+ assert.ok(restored);
+ assert.equal(f.saves,0);
+});
+
+test("production legacy section Save delegates rather than restoring the retired overview",async()=>{
+ const calls:any[]=[];
+ const f=fixture(async(_ctx,d,save)=>{calls.push({data:structuredClone(d.data),save});});
+ const data={screenMessageId:99,hair:"短髪"};
+ const d=await f.repo.putDraft(4321,"appearance",data);
+ await f.action(anySectionSave,[String(d.revision)]);
+ assert.deepEqual(calls,[{data,save:true}]);
+ assert.equal(f.saves,0,"retired overview persistence must not run");
 });

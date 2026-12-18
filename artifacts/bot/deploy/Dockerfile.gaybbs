@@ -17,6 +17,7 @@ ENV NODE_ENV=production
 COPY --from=build --chown=node:node /src/artifacts/bot/dist/gaybbs.mjs /app/gaybbs.mjs
 COPY --from=build --chown=node:node /src/artifacts/bot/dist/repairTwoVideoChatPinnedEntries.mjs /app/repairTwoVideoChatPinnedEntries.mjs
 COPY --from=build --chown=node:node /src/artifacts/bot/dist/backfillExistingProfileKeyboards.mjs /app/backfillExistingProfileKeyboards.mjs
+COPY --from=build --chown=node:node /src/artifacts/bot/dist/backfillExistingRecruitmentCards.mjs /app/backfillExistingRecruitmentCards.mjs
 COPY --from=build --chown=node:node /src/artifacts/bot/dist/refreshStartlessExistingPosts.mjs /app/refreshStartlessExistingPosts.mjs
 COPY --from=build --chown=node:node /src/artifacts/bot/dist/publishMenuPanels.mjs /app/publishMenuPanels.mjs
 COPY --from=build --chown=node:node /src/artifacts/bot/dist/recordPhaseADmEvidence.mjs /app/recordPhaseADmEvidence.mjs
@@ -26,7 +27,13 @@ COPY --from=build --chown=node:node /src/artifacts/bot/dist/recolorPublishedPost
 COPY --from=build --chown=node:node /src/artifacts/bot/deploy/topic-board-ledger-v1.json /app/topic-board-ledger-v1.json
 # undici preload: Node fetch in Docker/WSL must prefer IPv4 for api.telegram.org
 USER root
-RUN npm install --omit=dev undici@6.21.3
+# Reuse the exact SDK version and native SQLite build used by CreateVdobot.
+RUN apk add --no-cache libstdc++ \
+    && apk add --no-cache --virtual .mtproto-build python3 make g++ \
+    && npm install --omit=dev --ignore-scripts --no-audit --no-fund undici@6.21.3 @mtcute/node@0.32.8 \
+    && npm_config_nodedir=/usr/local npm rebuild better-sqlite3 --build-from-source \
+    && apk del .mtproto-build
+RUN node --input-type=module -e "import Database from 'better-sqlite3'; import {TelegramClient,BotKeyboard,InputMedia,thtml} from '@mtcute/node'; const db=new Database(':memory:'); db.prepare('select 1').get(); db.close(); if(typeof TelegramClient!=='function'||typeof BotKeyboard.inline!=='function'||typeof InputMedia.video!=='function'||typeof thtml!=='function') process.exit(1)"
 # Export codec packages for the existing offline image update route.
 RUN mkdir -p /app/notice-codecs && apk update && apk fetch --recursive --output /app/notice-codecs libwebp-tools \
     && apk add --no-network --no-cache /app/notice-codecs/*.apk \

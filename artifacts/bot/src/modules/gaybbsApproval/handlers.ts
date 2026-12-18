@@ -210,6 +210,11 @@ async function issueInvite(telegram:Telegram,a:GateAttempt,cfg:GateConfig):Promi
  * Uses the same document version, three approval receipts and membership
  * mapping as startGayBbsAdmission. Never equate membership with approval.
  */
+/** Existing canonical GATE owner and complete verified admission mapping. */
+export async function commonAdmissionAnchor(targetId:number):Promise<number|null>{
+ const cfg=await configured(targetId);
+ return cfg?.target.target_id??null;
+}
 export async function commonGayBbsApproval(
  telegram:Telegram,userId:number,targetId:number,
 ):Promise<boolean>{

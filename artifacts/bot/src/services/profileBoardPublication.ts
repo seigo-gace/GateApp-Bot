@@ -34,10 +34,12 @@ export async function publishProfileToAllBoards(
  let published=0,updated=0,unchanged=0,unconfirmed=0,blocked=0;
  for(const topic of destinations){
   const existing=pubs.find(p=>p.chatId===topic.chatId&&p.threadId===topic.threadId);
-  // A hidden or uncertain post must not prevent independent boards from updating.
-  if(existing&&existing.status!=="published"){blocked++;continue;}
+  // A confirmed redaction can be explicitly republished in place.
+  // Uncertain outcomes still require reconciliation before any write.
+  const deleted=existing?.status==="hidden"&&existing.removedByDelete===true;
+  if(existing&&existing.status!=="published"&&existing.status!=="hidden"){blocked++;continue;}
   try{
-   if(existing){
+   if(existing&&!deleted){
     const result=await revisePublishedProfile(telegram,ownerId,profile,topic.id);
     if(!result)throw Error("PROFILE_PUBLICATION_STATE_CHANGED");
     if(result.updated)updated++;else unchanged++;

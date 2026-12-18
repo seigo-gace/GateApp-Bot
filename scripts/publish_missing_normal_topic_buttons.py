@@ -76,9 +76,9 @@ function api(method,data){
  if(task.action!=='publish')throw Error('ACTION_DENIED');
  if(![-1003847210571,-1002373696859,-1003770334893].includes(task.chat_id)||
     !Number.isInteger(task.thread_id)||task.thread_id<=0)throw Error('TARGET_INVALID');
- if(!/^gdm:p_[A-Za-z0-9_-]{32}$/.test(task.callback_data))throw Error('CALLBACK_INVALID');
+ if(!/^p_[A-Za-z0-9_-]{32}$/.test(task.payload))throw Error('TOPIC_ENTRY_TOKEN_INVALID');
  const reply_markup={inline_keyboard:[[{
-   text:'📝 投稿メニューを開く',callback_data:task.callback_data
+   text:'📝 投稿メニューを開く',url:'https://t.me/GayBBS_bot?start='+task.payload
  }]]};
  const result=await api('sendMessage',{
   chat_id:task.chat_id,
@@ -252,7 +252,7 @@ def main():
             digest=insert_token(pg,CHATS[group],topic,title,token)
             code,response=bot_call(bot,{
                 "action":"publish","chat_id":CHATS[group],"thread_id":topic,
-                "callback_data":"gdm:p_"+token})
+                "payload":"p_"+token})
             mid=response.get("message_id")
             if code or response.get("state") not in ("PUBLISHED_PINNED","PUBLISHED_NOT_PINNED") or not isinstance(mid,int):
                 persist(record,{"group":group,"topic":topic,"state":response.get("state","UNCERTAIN"),

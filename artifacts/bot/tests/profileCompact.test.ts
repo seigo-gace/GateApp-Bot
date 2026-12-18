@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {compactProfileRows,sourceData} from "../src/bot/profileCompactHandlers.js";
+import {compactProfileRows,sourceData,compactProfilePublicationDigest} from "../src/bot/profileCompactHandlers.js";
 import {sendProfileAlbum} from "../src/bot/profileViewerHandlers.js";
 import {PROFILE_ALBUM_LIMIT,appendProfileMedia,numberProfileMedia} from "../src/services/profileMedia.js";
 import {renderPublicProfile} from "../src/services/profileCore.js";
+import {parseRecruitmentMessage} from "../src/services/recruitmentCompose.js";
 
 const draft=(mode:"manual"|"saved"="manual")=>({
  step:"compact" as const,revision:8,
@@ -55,6 +56,15 @@ test("five Telegram media references form a single private album rather than ind
  await sendProfileAlbum(telegram as any,123,{media:media.slice(0,1)} as any);
  assert.equal(calls[1][0],"photo");
 });
+test("four-line compact input maps the final line to the published PR field",()=>{
+ const input=parseRecruitmentMessage("自己紹介\nゼロ\n175 80 40\n4行目PRが掲示板へ載る",false);
+ const out=renderPublicProfile({
+  title:input.title,nickname:input.nickname!,heightCm:input.heightCm!,weightKg:input.weightKg!,
+  age:input.age!,position:"タチ",pr:input.body,
+ });
+ assert.match(out,/PR：4行目PRが掲示板へ載る/);
+});
+
 test("stored recruitment-like profile fields are escaped and remain separate from Like/Love",()=>{
  const out=renderPublicProfile({
   title:"<b>自己紹介</b>",nickname:"ゼロ",heightCm:175,weightKg:80,age:40,position:"タチ",
@@ -90,4 +100,16 @@ test("only the original entered values are copied from recruitment, Room or appl
   assert.equal(result.likeTags?.length,1);
   assert.deepEqual(source,original,"profile draft creation may not mutate the source draft");
  }
+});
+
+test("public profile deletion adds only one row, binds exact publication identity",()=>{
+ const d=draft("saved"),base=compactProfileRows(d).reply_markup.inline_keyboard;
+ const p={chatId:-1003847210571,threadId:1,messageId:22,status:"published",syncedRevision:8};
+ const digest=compactProfilePublicationDigest([p]);
+ assert.ok(digest);
+ const rows=compactProfileRows(d,digest).reply_markup.inline_keyboard;
+ assert.deepEqual(rows.slice(0,-1),base);
+ assert.equal(rows.at(-1)?.[0]?.text,"🗑 投稿を削除");
+ assert.equal(compactProfilePublicationDigest([{...p,status:"hidden"}]),undefined);
+ assert.notEqual(compactProfilePublicationDigest([{...p,messageId:23}]),digest);
 });

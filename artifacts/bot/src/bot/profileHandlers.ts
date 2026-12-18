@@ -5,8 +5,9 @@ import {currentDmTextOwner} from "../services/dmInputOwner.js";
 import {profileOverviewButtons} from "../services/profileOverviewLayout.js";
 import {nextSelection,selectionRows,positionChoiceRows} from "../services/inlineSelection.js";
 import {LIKE_CATEGORIES,likeCategoryRows,likeItemRows,likePageIndex,toggleLike,validLikeTags,tagPurposeDescription,type ProfileTagPurpose} from "../services/profileLike.js";
-import {HAIR_CHOICES,BODY_CHOICES,HAIR_ROWS,BODY_ROWS} from "../services/profileAppearance.js";
-import {PROFILE_AREA_BLOCKS,areaChildren,areaButtonRows,toggleProfileArea,isAreaBlock,type ProfileAreaBlock} from "../services/profileArea.js";
+import {HAIR_CHOICES,BODY_CHOICES} from "../services/profileAppearance.js";
+import {PROFILE_AREA_BLOCKS,areaChildren,toggleProfileArea,isAreaBlock,type ProfileAreaBlock} from "../services/profileArea.js";
+import {appearanceKeyboard,appearanceText,choiceKeyboard,choiceText,areaBlocksKeyboard,areaBlocksText,areaChildrenKeyboard,areaChildrenText} from "../services/profileAppearancePanel.js";
 import {editMessageToDmPostingMenu} from "../services/dmPostingMenuRestore.js";
 import {PROFILE_ALBUM_LIMIT,appendProfileMedia,mediaStatus,numberProfileMedia,replaceProfileMedia,deleteProfileMedia,type ProfileMediaItem} from "../services/profileMedia.js";
 import {
@@ -62,89 +63,6 @@ const overviewKeyboard=(revision:number)=>Markup.inlineKeyboard(
 );
 /** The ② summary has exactly four adjacent buttons, with no filler. */
 const saveSectionButton=(rev:number)=>Markup.button.callback("保存",`pf:section:${rev}:save`);
-const appearanceKeyboard=(revision:number)=>Markup.inlineKeyboard([
- [
-  Markup.button.callback("髪型",`pf:ap:${revision}:open:h`),
-  Markup.button.callback("体型",`pf:ap:${revision}:open:b`),
-  Markup.button.callback("エリア",`pf:ap:${revision}:area`),
-  Markup.button.callback("戻る",`pf:ap:${revision}:back`),
- ],
- [saveSectionButton(revision)],
-]);
-const appearanceText=(data:ProfileDraft["data"])=>[
-  "🪪 プロフィール｜容姿/エリア",
-  "髪型："+(data.hair||"未設定"),
-  "体型："+(data.body||"未設定"),
-  "エリア："+(data.region&&data.area?data.region+" ＞ "+data.area:"未設定"),
-  "",
-  "髪型・体型・エリアは任意です。変更したい項目を選んでください。",
-  "［戻る］でプロフィール一覧へ。［保存］は①〜⑤をまとめて非公開保存します。",
-].join("\n");
-const choiceKeyboard=(kind:"h"|"b",revision:number,data:ProfileDraft["data"])=>{
- const rows=kind==="h"
-  ?selectionRows(HAIR_ROWS,data.hair?[data.hair]:[],
-    v=>`pf:ap:${revision}:h:${HAIR_CHOICES.indexOf(v)}`)
-  :selectionRows(BODY_ROWS,data.body?[data.body]:[],
-    v=>`pf:ap:${revision}:b:${BODY_CHOICES.indexOf(v)}`);
- const styled=rows.map(row=>row.map(b=>({
-   ...Markup.button.callback(b.text,b.callback_data),
-   style:kind==="h"?"primary" as const:"success" as const,
- })));
- return Markup.inlineKeyboard([
-   ...styled.slice(0,-1),
-   [...styled[styled.length-1]!,
-    Markup.button.callback("↩ 戻る",`pf:ap:${revision}:back`)],
-   [saveSectionButton(revision)],
- ]);
-};
-const choiceText=(kind:"h"|"b",data:ProfileDraft["data"])=>
-  [
-    kind==="h"?"💈 髪型を選択してください":"💪 体型を選択してください",
-    "現在："+(kind==="h"?(data.hair||"未設定"):(data.body||"未設定")),
-    "任意で1つ選択。✅選択中／▫️未選択。同じ候補で解除できます。",
-    "［↩ 戻る］で容姿/エリアの一覧へ。［保存］は①〜⑤すべてを非公開で保存します。",
-  ].join("\n");
-
-/** Region IDs are independent of any Telegram topic IDs or deep links. */
-const areaBlocksKeyboard=(revision:number,data:ProfileDraft["data"])=>{
- const rows=areaButtonRows(PROFILE_AREA_BLOCKS,"↩ 戻る");
- return Markup.inlineKeyboard([
- ...rows.map(row=>row.map(label=>{
-  if(label==="↩ 戻る")return Markup.button.callback(label,`pf:ar:${revision}:back`);
-  const index=PROFILE_AREA_BLOCKS.indexOf(label as ProfileAreaBlock);
-  const checked=data.region===label&&data.area!=null;
-  return Markup.button.callback((checked?"✅ ":"▫️ ")+label,
-   `pf:ar:${revision}:r:${index}`);
- })),[saveSectionButton(revision)],
- ]);
-};
-const areaBlocksText=(data:ProfileDraft["data"])=>[
- "📍 エリアを選択してください",
- "現在："+(data.region&&data.area?data.region+" ＞ "+data.area:"未設定"),
- "全国13ブロックから地域を選び、その中のエリアを1つ選択してください。",
- "北海道・沖縄は直接選択・解除できます。別の地域を見るだけでは現在の選択は消えません。",
- "✅選択中／▫️未選択。［↩ 戻る］で容姿/エリアの一覧へ。［保存］で全項目を非公開保存します。",
-].join("\n");
-const areaChildrenKeyboard=(revision:number,data:ProfileDraft["data"])=>{
- const block=data.pendingRegion;
- if(!block)throw Error("PROFILE_AREA_BLOCK_MISSING");
- const options=areaChildren(block);
- return Markup.inlineKeyboard([
- ...areaButtonRows(options).map(row=>row.map(label=>{
-  if(label==="↩ 戻る")return Markup.button.callback(label,`pf:ar:${revision}:back`);
-  const index=options.indexOf(label);
-  return Markup.button.callback((data.region===block&&data.area===label?"✅ ":"▫️ ")+label,
-   `pf:ar:${revision}:a:${index}`);
- })),[saveSectionButton(revision)],
- ]);
-};
-const areaChildrenText=(data:ProfileDraft["data"])=>[
- "📍 "+data.pendingRegion+"｜エリアを選択",
- "現在："+(data.region&&data.area?data.region+" ＞ "+data.area:"未設定"),
- "エリアを1つ選択してください。✅選択中／▫️未選択。同じエリアの再押下で解除、別候補で変更できます。",
- "［↩ 戻る］で全国13ブロックへ。［保存］で全項目を非公開保存します。",
-].join("\n");
-
 const profileTagPurpose=(data:ProfileDraft["data"]):ProfileTagPurpose=>data.tagPurpose==="love"?"love":"like";
 const tagValues=(data:ProfileDraft["data"])=>
  profileTagPurpose(data)==="love"?(data.loveTags??[]):(data.likeTags??[]);
@@ -317,6 +235,7 @@ export function registerProfileHandlers(
   repo: ProfileRepo = profileRepo,
   activeDmOwner:typeof currentDmTextOwner=currentDmTextOwner,
   compactSectionExit?: (ctx:Context,draft:ProfileDraft,save:boolean)=>Promise<void>,
+  compactScreenRefresh?: (ctx:Context,draft:ProfileDraft)=>Promise<void>,
 ): void {
   bot.command("profile", async ctx => startProfileEditor(ctx,repo));
 
@@ -586,6 +505,34 @@ export function registerProfileHandlers(
     });
   }
 
+  /** A failed callback acknowledgement must not prevent rendering committed state.
+   * A stale callback on the same bound screen refreshes only; it never repeats
+   * a selection, save, or navigation operation against a newer revision. */
+  const appearanceSteps=new Set(["appearance","hair","body","area-blocks","area-children"]);
+  const acknowledgeAppearance=async(ctx:Context,text?:string)=>{
+    try{await ctx.answerCbQuery(text);}catch{console.warn("[PROFILE_APPEARANCE_ACK_FAILED]");}
+  };
+  const refreshAppearance=async(ctx:Context,draft:ProfileDraft|null,revision:number)=>{
+    const clicked=ctx.callbackQuery&&"message" in ctx.callbackQuery?ctx.callbackQuery.message?.message_id:undefined;
+    const compactRefresh=!!draft?.data.compactOrigin&&!!compactScreenRefresh&&
+      ["compact","compact_panel","compact_media"].includes(draft.step);
+    if(!draft||revision>=draft.revision||(!appearanceSteps.has(draft.step)&&!compactRefresh)||
+       !Number.isSafeInteger(clicked)||clicked!==draft.data.screenMessageId){
+      await acknowledgeAppearance(ctx,"古い画面です。最新の画面から操作してください。");return;
+    }
+    await acknowledgeAppearance(ctx,"現在の画面に更新します。もう一度操作してください。");
+    const d=draft;
+    if(compactRefresh&&compactScreenRefresh){await compactScreenRefresh(ctx,d);return;}
+    if(d.step==="hair"||d.step==="body"){
+      const k=d.step==="hair"?"h":"b";
+      await ctx.editMessageText(choiceText(k,d.data),choiceKeyboard(k,d.revision,d.data));
+    }else if(d.step==="area-blocks"){
+      await ctx.editMessageText(areaBlocksText(d.data),areaBlocksKeyboard(d.revision,d.data));
+    }else if(d.step==="area-children"){
+      await ctx.editMessageText(areaChildrenText(d.data),areaChildrenKeyboard(d.revision,d.data));
+    }else await ctx.editMessageText(appearanceText(d.data),appearanceKeyboard(d.revision));
+  };
+
   // All optional section screens share the same full-profile private save.
   // Incomplete initial basic registration never exposes this action.
   bot.action(/^pf:section:(\d+):save$/,async ctx=>{
@@ -597,7 +544,7 @@ export function registerProfileHandlers(
     ].includes(draft.step)){
       await ctx.answerCbQuery("古い保存ボタンです");return;
     }
-    if(draft.data.compactOrigin&&compactSectionExit){
+    if(compactSectionExit){
       await compactSectionExit(ctx,draft,true);return;
     }
     await persistCompleteProfile(ctx,draft);
@@ -609,12 +556,12 @@ export function registerProfileHandlers(
     const kind=ctx.match[2] as "h"|"b";
     const draft=await repo.getDraft(ctx.from.id);
     if(!draft||draft.step!=="appearance"||draft.revision!==revision){
-      await ctx.answerCbQuery("古い画面です");
+      await refreshAppearance(ctx,draft,revision);
       return;
     }
     const updated=await repo.putDraft(ctx.from.id,kind==="h"?"hair":"body",
       draft.data,draft.revision);
-    await ctx.answerCbQuery();
+    await acknowledgeAppearance(ctx);
     await ctx.editMessageText(choiceText(kind,updated.data),
       choiceKeyboard(kind,updated.revision,updated.data));
   });
@@ -623,11 +570,11 @@ export function registerProfileHandlers(
     const revision=Number(ctx.match[1]);
     const draft=await repo.getDraft(ctx.from.id);
     if(!draft||draft.step!=="appearance"||draft.revision!==revision){
-      await ctx.answerCbQuery("古い画面です");return;
+      await refreshAppearance(ctx,draft,revision);return;
     }
     const updated=await repo.putDraft(ctx.from.id,"area-blocks",
       draft.data,draft.revision);
-    await ctx.answerCbQuery();
+    await acknowledgeAppearance(ctx);
     await ctx.editMessageText(areaBlocksText(updated.data),
       areaBlocksKeyboard(updated.revision,updated.data));
   });
@@ -636,7 +583,7 @@ export function registerProfileHandlers(
     const revision=Number(ctx.match[1]),index=Number(ctx.match[2]);
     const draft=await repo.getDraft(ctx.from.id);
     if(!draft||draft.step!=="area-blocks"||draft.revision!==revision){
-      await ctx.answerCbQuery("古い画面です");return;
+      await refreshAppearance(ctx,draft,revision);return;
     }
     const block=PROFILE_AREA_BLOCKS[index];
     if(!block){await ctx.answerCbQuery("地域が見つかりません");return;}
@@ -645,7 +592,7 @@ export function registerProfileHandlers(
       const values=toggleProfileArea(draft.data,block,options[0]!);
       const updated=await repo.putDraft(ctx.from.id,"area-blocks",
        {...draft.data,...values},draft.revision);
-      await ctx.answerCbQuery(values.area?"エリアを選択しました":"選択を解除しました");
+      await acknowledgeAppearance(ctx,values.area?"エリアを選択しました":"選択を解除しました");
       await ctx.editMessageText(areaBlocksText(updated.data),
         areaBlocksKeyboard(updated.revision,updated.data));
     }else{
@@ -653,7 +600,7 @@ export function registerProfileHandlers(
       // The old pair stays intact until a new child is explicitly committed.
       const updated=await repo.putDraft(ctx.from.id,"area-children",
        {...draft.data,pendingRegion:block},draft.revision);
-      await ctx.answerCbQuery();
+      await acknowledgeAppearance(ctx);
       await ctx.editMessageText(areaChildrenText(updated.data),
         areaChildrenKeyboard(updated.revision,updated.data));
     }
@@ -664,7 +611,7 @@ export function registerProfileHandlers(
     const draft=await repo.getDraft(ctx.from.id);
     if(!draft||draft.step!=="area-children"||draft.revision!==revision||
        !draft.data.pendingRegion){
-      await ctx.answerCbQuery("古い画面です");return;
+      await refreshAppearance(ctx,draft,revision);return;
     }
     const block=draft.data.pendingRegion;
     const child=areaChildren(block)[index];
@@ -672,7 +619,7 @@ export function registerProfileHandlers(
     const values=toggleProfileArea(draft.data,block,child);
     const updated=await repo.putDraft(ctx.from.id,"area-children",
        {...draft.data,...values,pendingRegion:block},draft.revision);
-    await ctx.answerCbQuery(values.area?"エリアを選択しました":"選択を解除しました");
+    await acknowledgeAppearance(ctx,values.area?"エリアを選択しました":"選択を解除しました");
     await ctx.editMessageText(areaChildrenText(updated.data),
       areaChildrenKeyboard(updated.revision,updated.data));
   });
@@ -681,11 +628,11 @@ export function registerProfileHandlers(
     const revision=Number(ctx.match[1]);
     const draft=await repo.getDraft(ctx.from.id);
     if(!draft||!["area-blocks","area-children"].includes(draft.step)||
-       draft.revision!==revision){await ctx.answerCbQuery("古い画面です");return;}
+       draft.revision!==revision){await refreshAppearance(ctx,draft,revision);return;}
     const toBlocks=draft.step==="area-children";
     const updated=await repo.putDraft(ctx.from.id,toBlocks?"area-blocks":"appearance",
       {...draft.data,pendingRegion:null},draft.revision);
-    await ctx.answerCbQuery();
+    await acknowledgeAppearance(ctx);
     await ctx.editMessageText(toBlocks?areaBlocksText(updated.data):appearanceText(updated.data),
       toBlocks?areaBlocksKeyboard(updated.revision,updated.data):appearanceKeyboard(updated.revision));
   });
@@ -694,7 +641,7 @@ export function registerProfileHandlers(
     const revision=Number(ctx.match[1]),kind=ctx.match[2] as "h"|"b",index=Number(ctx.match[3]);
     const draft=await repo.getDraft(ctx.from.id);
     if(!draft||draft.step!==(kind==="h"?"hair":"body")||draft.revision!==revision){
-      await ctx.answerCbQuery("古い画面です。最新の画面から操作してください。");
+      await refreshAppearance(ctx,draft,revision);
       return;
     }
     let changed:ProfileDraft["data"];
@@ -715,7 +662,7 @@ export function registerProfileHandlers(
       selected=!!body;
     }
     const updated=await repo.putDraft(ctx.from.id,kind==="h"?"hair":"body",changed,draft.revision);
-    await ctx.answerCbQuery(selected?"選択しました":"選択を解除しました");
+    await acknowledgeAppearance(ctx,selected?"選択しました":"選択を解除しました");
     await ctx.editMessageText(choiceText(kind,updated.data),
       choiceKeyboard(kind,updated.revision,updated.data));
   });
@@ -724,16 +671,19 @@ export function registerProfileHandlers(
     const revision=Number(ctx.match[1]);
     const draft=await repo.getDraft(ctx.from.id);
     if(!draft||!["appearance","hair","body"].includes(draft.step)||draft.revision!==revision){
-      await ctx.answerCbQuery("古い画面です。最新の画面から操作してください。");
+      await refreshAppearance(ctx,draft,revision);
       return;
     }
     const toSummary=draft.step==="hair"||draft.step==="body";
-    if(!toSummary&&draft.data.compactOrigin&&compactSectionExit){
-      await compactSectionExit(ctx,draft,false);return;
+    if(!toSummary&&compactSectionExit){
+      // Production uses the latest compact editor even for a legacy draft.
+      // Preserve the draft, not the retired overview layout.
+      const current=draft.data.compactOrigin?draft:{...draft,data:{...draft.data,compactOrigin:"profile" as const}};
+      await compactSectionExit(ctx,current,false);return;
     }
     const updated=await repo.putDraft(ctx.from.id,toSummary?"appearance":"preview",
       draft.data,draft.revision);
-    await ctx.answerCbQuery();
+    await acknowledgeAppearance(ctx);
     if(toSummary){
       await ctx.editMessageText(appearanceText(updated.data),
         appearanceKeyboard(updated.revision));

@@ -145,6 +145,8 @@ test("registered link receipt is not silently reused as a new draft",async()=>{
  assert.match(editor,/typeof prior\.data\.shareCode!=="string"/);
  assert.match(editor,/reusable\?\.step==="preview"/);
  assert.match(editor,/beginDraft\(userId,"link","awaiting_text"/);
+ assert.match(editor,/activatePostDraft\(userId,"link",reusable\.revision\)/);
+ assert.match(editor,/activatePostDraft\(userId,"link",d\.revision\)/);
 });
 
 test("first photo caption remains a media caption and not a duplicate body paragraph",()=>{

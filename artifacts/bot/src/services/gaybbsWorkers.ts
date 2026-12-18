@@ -2,17 +2,23 @@
  * Default is disabled; no external Telegram effects before release admission.
  */
 import type {Telegram} from "telegraf";
+import {gaybbsErrorDiagnostic} from "./runtimeReliability.js";
 import {projectNextRoomEvent} from "./announcementRoomEvents.js";
 import {deliverNextAnnouncementNotification} from "./announcementNotifications.js";
 import {purgeDisposableAnnouncements,purgeAbandonedDrafts} from "./announcementPurge.js";
 import {updateNextRoomStatusMessage} from "./roomPostStatus.js";
 import {finalizeNextRoom} from "./roomTerminalFinalizer.js";
 import {archiveNextTerminalAnnouncement} from "./announcementArchive.js";
+import {refreshNextProfileContact} from "./profileContactRefresh.js";
+import {refreshNextRecruitmentContact} from "./recruitmentContactRefresh.js";
 
 type Worker={name:string;enabled:boolean;busy:boolean;since?:number;warned?:boolean;run:()=>Promise<unknown>};
 export function startGayBbsWorkers(telegram:Telegram):()=>Promise<void>{
  let nextCleanupAt=0;
  const workers:Worker[]=[
+  // Reuses the existing profile release gate; no new feature or cleanup gate.
+  {name:"profile-contact-refresh",enabled:true,busy:false,run:()=>refreshNextProfileContact(telegram)},
+  {name:"recruitment-contact-refresh",enabled:true,busy:false,run:()=>refreshNextRecruitmentContact(telegram)},
   {name:"room-announcement",enabled:process.env.GAYBBS_ROOM_EVENT_WORKER_ENABLED==="enabled",
    busy:false,run:()=>projectNextRoomEvent()},
   {name:"room-post-status",
@@ -57,7 +63,7 @@ export function startGayBbsWorkers(telegram:Telegram):()=>Promise<void>{
    const task=Promise.resolve().then(()=>w.run()).then(()=>undefined).catch(error=>{
     // Do not print raw Telegram/DB exceptions, secrets or user payload.
     console.error("GAYBBS_WORKER_CHECK_FAILED",w.name,
-      error instanceof Error?error.name:"unknown");
+      gaybbsErrorDiagnostic(error));
    }).finally(()=>{if(w.warned)console.log("GAYBBS_WORKER_SETTLED",w.name);w.busy=false;w.since=undefined;w.warned=false;running.delete(task);});
    running.add(task);
   }

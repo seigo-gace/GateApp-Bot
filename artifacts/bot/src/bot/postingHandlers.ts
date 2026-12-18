@@ -1,5 +1,6 @@
 import {noticeParts,noticeText,noticeJoin,noticeMedia,noticeEdit,validateNotice,noticeCard,noticeUrlButton,noticeStickerPreviews,resolveNoticeDestination} from "../services/noticeEditor.js";
 import {showPublishedNoticeOwner} from "./noticeInteractions.js";
+import {loadPublishedNotice,applyPublishedNoticeEdit} from "../services/noticePublishedEdit.js";
 import {prepareNoticeRich} from "../services/noticeRichMedia.js";
 import { Markup, type Telegraf, type Telegram, type Context } from "telegraf";
 import {pool} from "../db/index.js";
@@ -11,7 +12,7 @@ import { listVerifiedTopics, getVerifiedTopic } from "../services/postingDeliver
 import { publishPost,assertFeatureReleased } from "../services/publishService.js";
 import { buildRoomCard, buildAnnouncementCard, validateAnnouncement,
   validateRoom,assertHttpsMeetingUrl,parseJstDateTime,parseRoomDetails,type AnnouncementKind } from "../services/postingDomain.js";
-import { beginDraft,getDraft,getWaitingDraft,updateDraft,bindDraftScreen,bindNoticeStickerPreviews,createRoom,createLinkButton,markRoomDraftSaved,
+import { beginDraft,getDraft,updateDraft,bindDraftScreen,activatePostDraft,bindNoticeStickerPreviews,createRoom,createLinkButton,markRoomDraftSaved,
  createAnnouncement,markDraftPublished,markPostSourcePublished,saveAnnouncementEditorDraft,type PostModule,type EditorDraft } from "../services/publicPostRepository.js";
 import {BOARD_KEYS,BOARD_TITLES,type BoardKey,type PostPurpose,type VerifiedTopic} from "../services/topicRouting.js";
 import { currentMenuOrigin } from "../services/menuOriginRepository.js";
@@ -27,8 +28,8 @@ import {roomPublicButtons} from "../services/roomPublicButtons.js";
 import {makeApplicationLink,makeNoticeApplicationLink} from "../services/applicationLinks.js";
 import {updateRoomState,updateRoomDetails} from "../services/roomLifecycle.js";
 import {reconcileRoomPublicCard} from "../services/roomPublicSync.js";
-import {loadRoomPublication,roomPublicationEditor,deletePublishedRoom,recoverFullySentRoom,mayResumeRoomPublication,ensureImmediatePublishedRoomLive} from "../services/roomPublishedEditor.js";
-import {showWizardScreen,removeUserWizardInput,wizardEditFailureKind,type WizardKeyboard} from "../services/dmWizardScreen.js";
+import {loadRoomPublication,roomPublicationEditor,deletePublishedRoom,loadRoomDeletionTarget,terminalRoomDeletionKeyboard,recoverFullySentRoom,mayResumeRoomPublication,ensureImmediatePublishedRoomLive} from "../services/roomPublishedEditor.js";
+import {showWizardScreen,removeUserWizardInput,wizardEditFailureKind,richWizardEditFailureKind,type WizardKeyboard} from "../services/dmWizardScreen.js";
 import {editMessageToDmPostingMenu} from "../services/dmPostingMenuRestore.js";
 import {showRecruitmentPublished,inputInstructions,showRecruitmentDestinationStep} from "./recruitmentHandlers.js";
 import {styledInlineButton as styledRecruitmentButton} from "../services/inlineButtonStyle.js";
@@ -431,6 +432,7 @@ export async function startRoomEditor(telegram:Telegram,userId:number,screenId?:
   existing.data.screenMessageId=screenId;
  }
  if(existing?.data.roomEditSourceId&&existing.step==="awaiting_text"){
+  await activatePostDraft(userId,"room",existing.revision);
   const sourceId=Number(existing.data.roomEditSourceId);
   await showPostScreen(telegram,userId,existing,
    "✏️ 募集+Roomのタイトルと説明文を修正します。\n"+
@@ -448,6 +450,7 @@ export async function startRoomEditor(telegram:Telegram,userId:number,screenId?:
   return;
  }
  if(existing&&["preview","awaiting_text","awaiting_datetime","awaiting_room_url"].includes(existing.step)){
+  await activatePostDraft(userId,"room",existing.revision);
   if(existing.step==="awaiting_text"&&!existing.data.modeSelected&&
      !existing.data.title&&!existing.data.description){
    const first=await updateDraft(userId,"room",existing.revision,"preview",existing.data);
@@ -494,16 +497,9 @@ async function showLinkRichPreview(telegram:Telegram,owner:number,d:EditorDraft)
     rich_message:rich,reply_markup:keyboard.reply_markup});
    return;
   }catch(error){
-   const reason=error instanceof Error?error.message:"";
-   if(/message is not modified/i.test(reason))return;
-   // Telegram may reject editing a plain-text DM message into a media-rich
-   // message with HTTP 400 even though a fresh sendRichMessage is valid.
-   // A definite 400 response has no ambiguous in-flight edit side effect.
-   const deterministicMediaEditReject=Boolean(d.data.media)&&
-    /\b400\b/.test(reason)&&/bad request/i.test(reason);
-   if(!/message can't be edited|there is no text in the message|message to edit not found/i.test(reason)&&
-      !deterministicMediaEditReject)
-    throw error;
+   const failure=richWizardEditFailureKind(error);
+   if(failure==="unchanged")return;
+   if(failure!=="rejected")throw error;
   }
  }
  let sent:any;
@@ -556,10 +552,9 @@ async function showLinkRichEditor(telegram:Telegram,owner:number,d:EditorDraft):
     rich_message:rich,reply_markup:keyboard.reply_markup});
    return;
   }catch(error){
-   const reason=error instanceof Error?error.message:"";
-   if(/message is not modified/i.test(reason))return;
-   if(!/message can't be edited|there is no text in the message|message to edit not found/i.test(reason))
-    throw error;
+   const failure=richWizardEditFailureKind(error);
+   if(failure==="unchanged")return;
+   if(failure!=="rejected")throw error;
   }
  }
  const sent=await raw.callApi("sendRichMessage",{chat_id:owner,rich_message:rich,reply_markup:keyboard.reply_markup});
@@ -617,6 +612,7 @@ export async function startLinkEditor(telegram:Telegram,userId:number,screenId?:
   reusable.data.screenMessageId=screenId;
  }
  if(reusable?.step==="preview"){
+  await activatePostDraft(userId,"link",reusable.revision);
   if(reusable.data.linkEditorView===true||reusable.data.linkEditorView==="content")
    await showLinkRichEditor(telegram,userId,reusable);
   else await showLinkRichPreview(telegram,userId,reusable);
@@ -626,10 +622,11 @@ export async function startLinkEditor(telegram:Telegram,userId:number,screenId?:
   await beginDraft(userId,"link","awaiting_text",{
    linkStage:"content",buttons:[],text:"",columns:1,linkSelectedStyle:"standard",
    ...(screenId?{screenMessageId:screenId}:{})});
+ if(reusable?.step==="awaiting_text")await activatePostDraft(userId,"link",d.revision);
  const buttonStage=String(d.data.linkStage||"content")==="button";
  await showPostScreen(telegram,userId,d,buttonStage?
-  "🔗 ボタンを作成\nリンクにしたいURLとボタンのタイトルを2行で送信してください。\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL":
-  "🔗ボタンを作成する上で一緒に投稿したテキスト、動画、画像、ステッカーなどを投稿してください。動画や画像に説明を補足した場合はキャプションにテキストを入力してください。",
+  "🔗 ボタンを作成\n画面下の通常のメッセージ入力欄に次の2行を改行して入力し、1通で送信してください。\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL\n例：詳しく見る\nhttps://example.com":
+  "🔗ボタンを作成する上で一緒に投稿したいテキスト、動画、画像、ステッカーなどを、このBotの通常のメッセージ入力欄から送信してください。写真・動画は添付から選び、説明は送信時のキャプション欄に入力してください。送信後にボタン名とURLを設定します。",
   buttonStage?linkColorKeyboard(d):Markup.inlineKeyboard([[
    Markup.button.callback("キャンセル","post:link:cancel:"+d.revision)]]));
 }
@@ -638,7 +635,7 @@ export async function startLinkEditor(telegram:Telegram,userId:number,screenId?:
 export function announcementPanel(d:EditorDraft):WizardKeyboard{
  const rev=d.revision;
  const b=(text:string,op:string)=>Markup.button.callback(text,`post:announce:${op}:${rev}`);
- return Markup.inlineKeyboard([[b("投稿する","publish"),b("キャンセル","cancel"),b("下書き保存","save")]]);
+ return Markup.inlineKeyboard([d.data.noticeEditSourceId?[Markup.button.callback("変更を反映",`notice:owner:apply:${rev}`),b("キャンセル","cancel")]:[b("投稿する","publish"),b("キャンセル","cancel"),b("下書き保存","save")]]);
 }
 export function announcementSummary(d:EditorDraft):string{
  const {title,body}=noticeParts(d.data);
@@ -760,6 +757,28 @@ async function showNoticeOriginUnavailable(t:Telegram,id:number,d:EditorDraft){
  await showPostScreen(t,id,d,"入口のトピックに告知/予告の投稿先登録がありません。別のトピックには投稿しません。下書きは保持しています。",
   Markup.inlineKeyboard([[Markup.button.callback("↩ 戻る",`post:announce:back:${d.revision}`)]]));
 }
+/** Render the actual persisted text-input field, including on menu re-entry.
+ * Never ask for two lines when the receiver expects only title/body/link. */
+function noticeTextInputGuide(data:Record<string,unknown>):string{
+ const field=String(data.editField||"initial");
+ const link=field==="link"?noticeUrlButton(data):undefined;
+ switch(field){
+  case "title":return "タイトルを入力してください。画面下の通常のメッセージ入力欄から1通で送信します。例：イベントのお知らせ";
+  case "body":return "内容を入力してください。画面下の通常のメッセージ入力欄から説明文を送信します。改行できます。";
+  case "deadline":return "受付終了日時（YYYY/MM/DD HH:mm）または「なし」を入力してください。";
+  case "link":return (link?"現在のボタン："+link.text+"\n現在のURL："+link.url+"\n\n":"")+
+   "画面下の通常のメッセージ入力欄に、次の2行を改行して入力し、1通で送信してください。\n1行目：ボタン名\n2行目：HTTPS URL\n例：詳しく見る\nhttps://example.com\n登録後はプレビューでボタンをタップして確認できます。「なし」で解除できます。";
+  case "media":return data.noticeEditSourceId?"公開済み素材の置換：［なし］で編集用素材を空にし、元と同じ件数の写真・動画を登録します。素材なしの短い投稿には写真・動画1件を追加できます。ステッカーの置換や元投稿の形式・件数を変える操作は非対応です。［変更を反映］までは公開内容は変わりません。":"画像・動画・ステッカーを送信してください（合計最大5件）。「なし」で解除できます。";
+  default:return "画面下の通常のメッセージ入力欄に、次の形式で入力して1通で送信してください。\n1行目：タイトル\n2行目：説明\n\n例：イベントのお知らせ\n詳しい内容はこちらです。\n画像・動画・ステッカーもこの画面で送信できます。素材があれば文章は省略できます。";
+ }
+}
+async function showNoticeTextInput(telegram:Telegram,userId:number,d:EditorDraft):Promise<void>{
+ const field=String(d.data.editField||"initial");
+ const initial=field==="initial";
+ await showPostScreen(telegram,userId,d,noticeTextInputGuide(d.data),
+  Markup.inlineKeyboard([[Markup.button.callback(initial?"キャンセル":"↩ 戻る",
+   "post:announce:"+(initial?"cancel":"back")+":"+d.revision)]]));
+}
 /** Announcement is selected by its menu, not by an extra mandatory kind page. */
 export async function startAnnouncementEditor(telegram:Telegram,userId:number,screenId?:number):Promise<void>{
  const existing=await getDraft(userId,"announcement");
@@ -770,14 +789,17 @@ export async function startAnnouncementEditor(telegram:Telegram,userId:number,sc
  if(existing?.step==="saved"&&existing.data.kind!=="recruitment"){
   const {savedTemplate:_previous,noticeStickerPreviews:_receipts,...template}=existing.data;
   await clearNoticeStickerPreviews(telegram,userId,existing.data);
+  const hasContent=Boolean(noticeText(template).trim()||noticeMedia(template).length);
   const resumed=await updateDraft(userId,"announcement",existing.revision,
-   (noticeText(template).trim()||noticeMedia(template).length)?"preview":"awaiting_text",
-   {...template,savedTemplate:template});
-  await announcementScreen(telegram,userId,resumed);
+   hasContent?"preview":"awaiting_text",
+   {...template,savedTemplate:template,...(!hasContent?{editField:"initial"}:{})});
+  if(hasContent)await announcementScreen(telegram,userId,resumed);
+  else await showNoticeTextInput(telegram,userId,resumed);
   return;
  }
  if(existing&&["preview","awaiting_text","awaiting_datetime","awaiting_media"].includes(existing.step)&&
     existing.data.kind!=="recruitment"){
+  await activatePostDraft(userId,"announcement",existing.revision);
   if(existing.step==="awaiting_datetime"){
    await showPostScreen(telegram,userId,existing,
     "📅 日時を日本時間で1通送信してください。例：2026/11/20 20:00",
@@ -787,16 +809,18 @@ export async function startAnnouncementEditor(telegram:Telegram,userId:number,sc
     await showPostScreen(telegram,userId,existing,"画像・動画・ステッカーを送信してください（合計最大5件）。「なし」で解除、［戻る］でプレビューへ。",
      Markup.inlineKeyboard([[Markup.button.callback("↩ 戻る",`post:announce:back:${existing.revision}`)]]));
    }else if(existing.step==="awaiting_text"){
-    const prompt="1行目：タイトル\n2行目：説明\n画像・動画・ステッカーもこの画面で送信できます。素材があれば文章は省略できます。";
-    await showPostScreen(telegram,userId,existing,prompt,
-     Markup.inlineKeyboard([[Markup.button.callback("キャンセル",`post:announce:cancel:${existing.revision}`)]]));
+    // The media-only initial flow already has a Rich preview with seven
+    // editable fields and final controls. Re-enter that same state rather
+    // than losing the preview and its actions behind a plain input guide.
+    if((!existing.data.editField||existing.data.editField==="initial")&&noticeMedia(existing.data).length>0)
+     await announcementScreen(telegram,userId,existing);
+    else await showNoticeTextInput(telegram,userId,existing);
    }else await announcementScreen(telegram,userId,existing);
   return;
  }
  const draft=await beginDraft(userId,"announcement","awaiting_text",
   {kind:"announcement",participation:"none",editField:"initial",...(screenId?{screenMessageId:screenId}:{})});
- await showPostScreen(telegram,userId,draft,"1行目：タイトル\n2行目：説明\n画像・動画・ステッカーもここで送信してください。素材がある場合、タイトル・説明は省略できます。",
-  Markup.inlineKeyboard([[Markup.button.callback("キャンセル",`post:announce:cancel:${draft.revision}`)]]));
+ await showNoticeTextInput(telegram,userId,draft);
 }
 export function registerPostingHandlers(bot:Telegraf):void{
  bot.command("publishprofile",async ctx=>{
@@ -1273,19 +1297,29 @@ export function registerPostingHandlers(bot:Telegraf):void{
   if(!privateDM(ctx))return;
   const sourceId=Number(ctx.match[1]);
   try{
-   const pub=await loadRoomPublication(ctx.from.id,sourceId);
-   if(["finished","cancelled"].includes(pub.status)){
-    await ctx.answerCbQuery("終了済みです");return;
-   }
+   const target=await loadRoomDeletionTarget(ctx.from.id,sourceId);
    await ctx.answerCbQuery();
+   if(target.terminal){
+    await ctx.editMessageReplyMarkup({inline_keyboard:[
+     [Markup.button.callback("🗑 削除する","room:published:deleteconfirm:"+sourceId+":"+target.revision)],
+     [Markup.button.callback("↩ 戻る","room:published:deleteback:"+sourceId)]
+    ]});return;
+   }
    await ctx.editMessageText("🗑 この募集+Roomを削除しますか？\n"+
     "元トピックとビデオチャットトピックの両方が対象です。",
     Markup.inlineKeyboard([
      [Markup.button.callback("🗑 削除する",
-       `room:published:deleteconfirm:${sourceId}:${pub.roomRevision}`)],
+       `room:published:deleteconfirm:${sourceId}:${target.revision}`)],
      [Markup.button.callback("↩ 戻る",`room:published:manage:${sourceId}`)]
     ]));
   }catch{await ctx.answerCbQuery("ROOMの投稿を確認できません");}
+ });
+ bot.action(/^room:published:deleteback:(\d+)$/,async ctx=>{
+  if(!privateDM(ctx))return;
+  const sourceId=Number(ctx.match[1]),target=await loadRoomDeletionTarget(ctx.from.id,sourceId);
+  if(!target.terminal){await ctx.answerCbQuery("ROOMの状態が変更されています");return;}
+  await ctx.answerCbQuery();
+  await ctx.editMessageReplyMarkup(terminalRoomDeletionKeyboard(sourceId,target.destinations).reply_markup);
  });
  bot.action(/^room:published:manage:(\d+)$/,async ctx=>{
   if(!privateDM(ctx))return;
@@ -1342,6 +1376,45 @@ export function registerPostingHandlers(bot:Telegraf):void{
   if(!privateDM(ctx))return;
   await startAnnouncementEditor(ctx.telegram,ctx.from.id);
  });
+ bot.action(/^notice:owner:edit:(\d+)$/,async ctx=>{
+  if(!privateDM(ctx))return;
+  try{
+   const id=Number(ctx.match[1]),owner=ctx.from.id;
+   const screen="message" in ctx.callbackQuery?ctx.callbackQuery.message:undefined;
+   if(screen?.chat.id!==owner||!Number.isSafeInteger(screen.message_id))throw Error("NOTICE_EDIT_SCREEN_INVALID");
+   const existing=await getDraft(owner,"announcement");
+   if(existing?.data.noticeEditSourceId===id&&existing.step==="preview"){
+    await bindDraftScreen(owner,"announcement",existing.revision,screen.message_id);
+    await activatePostDraft(owner,"announcement",existing.revision);
+    await ctx.answerCbQuery();await announcementScreen(ctx.telegram,owner,{...existing,data:{...existing.data,screenMessageId:screen.message_id}});return;
+   }
+   const source=await loadPublishedNotice(owner,id);
+   const d=await beginDraft(owner,"announcement","preview",{...source.data,noticeEditSourceId:id,
+    noticeEditSourceRevision:source.revision,screenMessageId:screen.message_id},true);
+   await ctx.answerCbQuery();await announcementScreen(ctx.telegram,owner,d);
+  }catch{await ctx.answerCbQuery("編集中の下書きまたは公開投稿を確認してください。既存の内容は保持されています。");}
+ });
+ bot.action(/^notice:owner:apply:(\d+)$/,async ctx=>{
+  if(!privateDM(ctx))return;
+  const owner=ctx.from.id,rev=Number(ctx.match[1]),d=await getDraft(owner,"announcement");
+  const screen="message" in ctx.callbackQuery?ctx.callbackQuery.message:undefined;
+  if(!d||d.step!=="preview"||d.revision!==rev||!d.data.noticeEditSourceId||d.data.noticePickerStage||
+     screen?.chat.id!==owner||screen?.message_id!==d.data.screenMessageId){
+   await ctx.answerCbQuery("古い編集操作です。");return;
+  }
+  try{
+   await applyPublishedNoticeEdit(ctx.telegram,owner,Number(d.data.noticeEditSourceId),Number(d.data.noticeEditSourceRevision),d.data);
+   // Keep only the revision tombstone, not the private editor payload.
+   // Otherwise an edited source has no new request_key and a subsequent
+   // edit could reuse the old callback revision after draft deletion.
+   await updateDraft(owner,"announcement",rev,"published",{noticeEditRevisionTombstone:true});
+   await ctx.answerCbQuery("元の投稿を更新しました");
+   await showPublishedNoticeOwner(ctx.telegram,owner,Number(d.data.noticeEditSourceId),screen.message_id);
+  }catch(e){
+   const code=e instanceof Error?e.message:"";
+   await ctx.answerCbQuery(code==="NOTICE_EDIT_MEDIA_CHANGE_UNSUPPORTED"||code==="NOTICE_EDIT_ANCHOR_CHANGE_UNSUPPORTED"?"この素材の件数・形式変更は元投稿を保ったまま実行できません。元投稿は変更していません。":"変更結果を確認できません。重複投稿は行いません。",{show_alert:true});
+  }
+ });
  bot.action(/^post:announce:(title|body|date|deadline|link|media|joinmenu|join|destination|topics|back|publish|save|cancel):(\d+)(?::(public|approved_only|none))?$/,async ctx=>{
   if(!privateDM(ctx))return;
   const op=ctx.match[1],rev=Number(ctx.match[2]);
@@ -1361,6 +1434,9 @@ export function registerPostingHandlers(bot:Telegraf):void{
    }
   }
   try{
+   if(d.data.noticeEditSourceId&&["destination","publish","topics","save"].includes(op)){
+    await ctx.answerCbQuery("公開済み投稿の編集です。変更を反映してください。");return;
+   }
    if(["title","body","deadline","link","media"].includes(op)){
      const editField=op;
      const next=await updateDraft(ctx.from.id,"announcement",rev,
@@ -1373,13 +1449,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
       await announcementDatePicker(ctx.telegram,ctx.from.id,next);
       return;
      }
-     await showPostScreen(ctx.telegram,ctx.from.id,next,
-     ({initial:"1行目：タイトル\n2行目：説明（画像・動画がある場合は省略可能）",title:"タイトルを入力してください。",body:"内容を入力してください。",
-       deadline:"受付終了日時（YYYY/MM/DD HH:mm）または「なし」を入力してください。",
-       link:(noticeUrlButton(d.data)?"現在のボタン："+noticeUrlButton(d.data)!.text+"\n現在のURL："+noticeUrlButton(d.data)!.url+"\n\n":"")+"1行目：ボタン名\n2行目：HTTPS URL\n登録後はプレビューでボタンをタップして確認できます。「なし」で解除できます。",
-       media:"画像・動画・ステッカーを送信してください（合計最大5件）。「なし」で解除できます。"}[editField]||"本文を入力してください。"),
-     Markup.inlineKeyboard([[Markup.button.callback("↩ 戻る",
-      `post:announce:back:${next.revision}`)]]));
+     await showNoticeTextInput(ctx.telegram,ctx.from.id,next);
    }else if(op==="joinmenu"){
      await ctx.answerCbQuery();
      await showPostScreen(ctx.telegram,ctx.from.id,d,"参加方法を選択してください。",Markup.inlineKeyboard([
@@ -1445,6 +1515,13 @@ export function registerPostingHandlers(bot:Telegraf):void{
     await ctx.answerCbQuery("下書きを保存しました");
     await ctx.editMessageText("✅ 告知/予告を非公開保存しました。投稿メニューから再開できます。");
    }else if(op==="cancel"){
+    if(d.data.noticeEditSourceId){
+     const message="message" in ctx.callbackQuery?ctx.callbackQuery.message:undefined;
+     if(message?.chat.id!==ctx.from.id||message?.message_id!==d.data.screenMessageId){await ctx.answerCbQuery("古い編集操作です。");return;}
+     await updateDraft(ctx.from.id,"announcement",rev,"cancelled",{noticeEditRevisionTombstone:true});
+     await clearNoticeStickerPreviews(ctx.telegram,ctx.from.id,d.data);
+     await ctx.answerCbQuery();await showPublishedNoticeOwner(ctx.telegram,ctx.from.id,Number(d.data.noticeEditSourceId),Number(d.data.screenMessageId)||undefined);return;
+    }
     const old=d.data.savedTemplate;
     const saved=old&&typeof old==="object"&&!Array.isArray(old)?
      old as Record<string,unknown>:null;
@@ -1462,7 +1539,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
   if(!privateDM(ctx))return;
   const rev=Number(ctx.match[1]),page=Number(ctx.match[2]);
   const d=await getDraft(ctx.from.id,"announcement");
-  if(!d||d.revision!==rev||d.step!=="preview"||d.data.kind==="recruitment"){
+  if(!d||d.revision!==rev||d.step!=="preview"||d.data.kind==="recruitment"||d.data.noticeEditSourceId){
    await ctx.answerCbQuery("古い操作です。");return;
   }
   const origin=await currentNoticeOrigin(ctx.from.id);
@@ -1596,7 +1673,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
   if(!privateDM(ctx)||ctx.message.text.startsWith("/"))return next();
   const owner=await currentDmTextOwner(ctx.from.id);
   if(owner!=="room"&&owner!=="announcement"&&owner!=="link")return next();
-  const current=owner==="announcement"?await getDraft(ctx.from.id,"announcement"):await getWaitingDraft(ctx.from.id);
+  const current=await getDraft(ctx.from.id,owner);
   if(!current||current.module!==owner||!["awaiting_text","awaiting_datetime","awaiting_room_url","awaiting_media"].includes(current.step))return next();
   const deleted=await removeUserWizardInput(ctx.telegram,ctx.chat.id,ctx.message.message_id);
   const warning=deleted?"":"\n⚠️ 入力メッセージを削除できませんでした。手動で削除してください。";
@@ -1685,7 +1762,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
        linkEditorView:false});
      if(editing)await showLinkRichPreview(ctx.telegram,ctx.from.id,updated);
      else await render(updated,
-      "🔗 ボタンを作成\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL",
+      "🔗 ボタンを作成\n画面下の通常のメッセージ入力欄に次の2行を改行して入力し、1通で送信してください。\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL\n例：詳しく見る\nhttps://example.com",
       linkColorKeyboard(updated));
      return;
     }
@@ -1796,8 +1873,8 @@ export function registerPostingHandlers(bot:Telegraf):void{
  const receiveLinkMedia=async(ctx:Context,next:()=>Promise<unknown>,kind:"photo"|"video"|"videoDocument")=>{
   if(ctx.chat?.type!=="private"||!ctx.from){await next();return;}
   if(await currentDmTextOwner(ctx.from.id)!=="link"){await next();return;}
-  const original=await getWaitingDraft(ctx.from.id);
-  if(!original||original.module!=="link"||
+  const original=await getDraft(ctx.from.id,"link");
+  if(!original||original.module!=="link"||original.step!=="awaiting_text"||
      !["content","button","editmedia"].includes(String(original.data.linkStage))){await next();return;}
   const msg=ctx.message;
   if(!msg){await next();return;}
@@ -1814,8 +1891,8 @@ export function registerPostingHandlers(bot:Telegraf):void{
    // caption and append in the same draft rather than asking for a format menu.
    let updated:EditorDraft|undefined;
    for(let attempt=0;attempt<3;attempt++){
-    const d=attempt===0?original:await getWaitingDraft(ctx.from.id);
-    if(!d||d.module!=="link")throw Error("LINK_DRAFT_NOT_WAITING");
+    const d=attempt===0?original:await getDraft(ctx.from.id,"link");
+    if(!d||d.module!=="link"||d.step!=="awaiting_text")throw Error("LINK_DRAFT_NOT_WAITING");
     const stage=String(d.data.linkStage||"content");
     if(!["content","button","editmedia"].includes(stage))throw Error("LINK_MEDIA_STAGE_CHANGED");
     const replacing=stage==="editmedia";
@@ -1938,7 +2015,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
    {...d.data,linkSelectedStyle:color});
   await ctx.answerCbQuery();
   await showPostScreen(ctx.telegram,ctx.from.id,updated,
-   "🔗 ボタンを作成\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL",
+   "🔗 ボタンを作成\n画面下の通常のメッセージ入力欄に次の2行を改行して入力し、1通で送信してください。\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL\n例：詳しく見る\nhttps://example.com",
    linkColorKeyboard(updated));
  });
  bot.action(/^post:link:restart:(\d+)$/,async ctx=>{
@@ -1959,7 +2036,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
     linkStage:"content",linkSelectedStyle:"standard",linkEditorView:false});
   await ctx.answerCbQuery();
   await showPostScreen(ctx.telegram,ctx.from.id,updated,
-   "🔗ボタンを作成する上で一緒に投稿したテキスト、動画、画像、ステッカーなどを投稿してください。動画や画像に説明を補足した場合はキャプションにテキストを入力してください。",
+   "🔗ボタンを作成する上で一緒に投稿したいテキスト、動画、画像、ステッカーなどを、このBotの通常のメッセージ入力欄から送信してください。写真・動画は添付から選び、説明は送信時のキャプション欄に入力してください。送信後にボタン名とURLを設定します。",
    Markup.inlineKeyboard([[Markup.button.callback("キャンセル","post:link:cancel:"+rev)]]));
  });
  bot.action(/^post:link:receipt:(back|new|edit):(\d+)$/,async ctx=>{
@@ -2069,7 +2146,9 @@ export function registerPostingHandlers(bot:Telegraf):void{
      ...d.data,shareCode:receipt.code,linkSourceId:receipt.sourceId,
      linkEditingRegistered:false,linkEditorView:false,
     });
-    await ctx.answerCbQuery("登録しました");
+    // Registration is already durable; expired callback acknowledgements
+    // must not prevent showing the existing copy-code receipt.
+    await ctx.answerCbQuery("登録しました").catch(()=>undefined);
     await showLinkRichPreview(ctx.telegram,ctx.from.id,updated);
    }catch(error){
     const reason=error instanceof Error?error.message:"unknown";
@@ -2167,7 +2246,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
    await ctx.answerCbQuery();
    await showPostScreen(ctx.telegram,ctx.from.id,next,
     (op==="edit"?"📝 ボタンタイトル"+String(targetRow!+1)+"を編集":op==="beside"?
-     "▶ 右横にボタンを追加":"▼ 次の段にボタンを追加")+
+     "➡️ 右横にボタンを追加":"⬇️ 次の段にボタンを追加")+
     "\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL",linkColorKeyboard(next));
    return;
   }
@@ -2212,7 +2291,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
     linkSelectedStyle:"standard",linkEditIndex:null,linkEditMode:null});
    await ctx.answerCbQuery("ボタンを削除しました。");
    await showPostScreen(ctx.telegram,ctx.from.id,next,
-    "🔗 ボタンを作成\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL",
+    "🔗 ボタンを作成\n画面下の通常のメッセージ入力欄に次の2行を改行して入力し、1通で送信してください。\n1行目：ボタンのタイトル\n2行目：ボタンにしたいURL\n例：詳しく見る\nhttps://example.com",
     linkColorKeyboard(next));
    return;
   }
@@ -2245,6 +2324,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
     // The general notice uses its own validator (including media-only drafts).
     // Never let the legacy recruitment preview reject a valid notice selection.
     if(module==="announcement"&&(d.data.kind==="announcement"||d.data.kind==="preview")){
+     if(d.data.noticeEditSourceId)throw Error("NOTICE_EDIT_CANNOT_CHANGE_DESTINATION");
      validateNotice(d.data,ctx.from.id);
      const selected=await getVerifiedTopic(topicId,"announcement");
      const origin=await currentNoticeOrigin(ctx.from.id);
@@ -2361,6 +2441,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
     if(!draft||draft.step!=="preview"||draft.revision!==revision)
      throw new Error("投稿下書きが変更されています。");
     if(module==="announcement"&&(draft.data.kind==="announcement"||draft.data.kind==="preview")){
+     if(draft.data.noticeEditSourceId)throw Error("NOTICE_EDIT_CANNOT_PUBLISH");
      if(draft.data.topicId!==topicId)throw Error("ANNOUNCEMENT_DESTINATION_STALE");
      const origin=await currentNoticeOrigin(ctx.from.id);
      if(origin&&(origin.chatId!==destination.chatId||origin.threadId!==destination.threadId))
@@ -2427,7 +2508,7 @@ export function registerPostingHandlers(bot:Telegraf):void{
      const purposeCodes=Array.isArray(draft.data.purposeCodes)?draft.data.purposeCodes as string[]:[];
      const placeCodes=Array.isArray(draft.data.placeCodes)?draft.data.placeCodes as string[]:[];
      const details=isNotice?{conditions:{
-      participation:noticeJoin(draft.data),
+      ...noticeParts(draft.data),participation:noticeJoin(draft.data),
       deadlineAt:draft.data.deadlineAt||null,
       linkLabel:draft.data.linkLabel||null,linkUrl:draft.data.linkUrl||null,
       media:noticeMedia(draft.data),

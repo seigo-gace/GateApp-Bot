@@ -1,0 +1,14 @@
+# Optional activation only with the existing GayBBS Bot's own authorized
+# Telegram application config and independent private session directory.
+services:
+  gaybbs:
+    environment:
+      GAYBBS_MTPROTO_CONFIG_FILE: /run/secrets/gaybbs_mtproto
+      GAYBBS_MTPROTO_STORAGE_DIR: /app/mtproto
+    secrets:
+      - gaybbs_mtproto
+    volumes:
+      - ${HOME}/.local/share/tgtumbler/gaybbs-mtproto:/app/mtproto
+secrets:
+  gaybbs_mtproto:
+    file: ${HOME}/.config/tgtumbler/gaybbs-mtproto.json

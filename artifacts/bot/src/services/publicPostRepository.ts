@@ -12,12 +12,12 @@ function validOwner(id:number):number{
  return id;
 }
 export async function beginDraft(id:number,module:PostModule,step:EditorDraft["step"],
- data:Record<string,unknown>={}):Promise<EditorDraft>{
+ data:Record<string,unknown>={},preserveActive=false):Promise<EditorDraft>{
  // Standalone notice sources retain their request key after temporary drafts
  // are removed. Allocate above the owner's previous legacy announcement keys
  // so a new notice never aliases an earlier source/delivery. Other modules
  // retain the existing revision allocation.
- if(module==="announcement"&&(data.kind==="announcement"||data.kind==="preview")){
+ if(module==="announcement"&&(data.kind==="announcement"||data.kind==="preview"||data.kind==="recruitment")){
   const r=await pool.query(
    `INSERT INTO public_post_drafts(owner_user_id,module,step,data,revision)
     SELECT $1::bigint,'announcement',$2::text,$3::jsonb,
@@ -27,7 +27,9 @@ export async function beginDraft(id:number,module:PostModule,step:EditorDraft["s
     ON CONFLICT(owner_user_id,module) DO UPDATE SET
      step=EXCLUDED.step,data=EXCLUDED.data,
      revision=GREATEST(public_post_drafts.revision+1,EXCLUDED.revision),updated_at=NOW()
-    RETURNING step,data,revision`,[validOwner(id),step,JSON.stringify(data)]);
+    WHERE NOT $4::boolean OR public_post_drafts.step IN ('published','cancelled')
+    RETURNING step,data,revision`,[validOwner(id),step,JSON.stringify(data),preserveActive]);
+  if(r.rows.length!==1)throw Error("POST_ACTIVE_DRAFT_PRESERVED");
   return {module,...r.rows[0]};
  }
  const r=await pool.query(
@@ -48,6 +50,15 @@ export async function bindDraftScreen(id:number,module:PostModule,revision:numbe
   "UPDATE public_post_drafts SET data=jsonb_set(data,'{screenMessageId}',to_jsonb($4::integer),true) WHERE owner_user_id=$1 AND module=$2 AND revision=$3 RETURNING owner_user_id",
   [validOwner(id),module,revision,messageId]);
  if(r.rows.length!==1)throw new Error("POST_DRAFT_STALE");
+}
+/** Explicit user re-entry reclaims input ownership without changing the
+ * business revision or delivery key. Background screen binding must not do this. */
+export async function activatePostDraft(id:number,module:PostModule,revision:number):Promise<void>{
+ if(!Number.isSafeInteger(revision)||revision<=0)throw Error("POST_DRAFT_STALE");
+ const r=await pool.query(
+  "UPDATE public_post_drafts SET updated_at=NOW() WHERE owner_user_id=$1 AND module=$2 AND revision=$3 AND step NOT IN ('cancelled','published','saved') RETURNING owner_user_id",
+  [validOwner(id),module,revision]);
+ if(r.rows.length!==1)throw Error("POST_DRAFT_STALE");
 }
 /** Record only Bot-owned native sticker preview receipts on this notice revision. */
 export async function bindNoticeStickerPreviews(id:number,revision:number,previews:readonly {fileId:string;messageId:number|null}[]):Promise<void>{

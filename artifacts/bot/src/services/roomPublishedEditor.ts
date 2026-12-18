@@ -225,9 +225,19 @@ export function roomPublicationEditor(p:RoomPublication){
    colored("🗑 削除",`room:published:delete:${p.announcementId}`,"danger"),
   ]);
  }
+ if(["finished","cancelled"].includes(p.status))
+  rows.push([colored("🗑 削除","room:published:delete:"+p.announcementId,"danger")]);
+ appendRoomNavigation(rows,p.destinations);
+ return {text:text.join("\n"),keyboard:Markup.inlineKeyboard(rows)};
+}
+
+/** A published receipt may outlive a disabled posting destination.
+ * Deletion must be possible without re-enabling a route, but only in the
+ * original known community and with a valid stored Telegram message ID. */
+function appendRoomNavigation(rows:Array<Array<ReturnType<typeof Markup.button.callback>|ReturnType<typeof Markup.button.url>>>,destinations:RoomPublication["destinations"]){
  // Cross-post order is original verified Topic first, same-group ROOM Topic second.
  // Navigate to the actual Topic thread, not to an arbitrary post/message receipt.
- const dest=p.destinations??[];
+ const dest=destinations??[];
  if(dest.length){
   const origin=dest[0]!;
   const dedicated=dest.find(d=>d.chatId===origin.chatId&&d.threadId!==origin.threadId);
@@ -240,12 +250,7 @@ export function roomPublicationEditor(p:RoomPublication){
    rows.push(nav);
   }
  }
- return {text:text.join("\n"),keyboard:Markup.inlineKeyboard(rows)};
 }
-
-/** A published receipt may outlive a disabled posting destination.
- * Deletion must be possible without re-enabling a route, but only in the
- * original known community and with a valid stored Telegram message ID. */
 export function assertRoomDeletionReceipt(row:{
  board_key:string;purpose:string;chat_id:unknown;
  message_thread_id:unknown;telegram_message_id:unknown;
@@ -260,16 +265,75 @@ export function assertRoomDeletionReceipt(row:{
     !Number.isSafeInteger(messageId)||messageId<=0)
   throw Error("ROOM_DELETE_TOPIC_STALE");
 }
+type TerminalReceipt={delivery_id:unknown;board_key:string;purpose:string;chat_id:unknown;message_thread_id:unknown;telegram_message_id:unknown;topic_title:string;status:string;owner_delete_revision:unknown;owner_delete_kind:unknown};
+type DeletionTarget={revision:number;terminal:boolean;destinations?:RoomPublication["destinations"]};
+/** Terminal meetings retain only owner/target IDs, not meeting data. */
+export async function loadRoomDeletionTarget(owner:number,id:number):Promise<DeletionTarget>{
+ if(![owner,id].every(n=>Number.isSafeInteger(n)&&n>0))throw Error("ROOM_DELETE_OWNER_INVALID");
+ const source=await pool.query("SELECT a.owner_user_id FROM announcement_posts a JOIN room_posts r ON r.room_id=a.room_id AND r.owner_user_id=a.owner_user_id WHERE a.announcement_id=$1",[id]);
+ if(source.rows.length){
+  if(source.rows.length!==1||Number(source.rows[0].owner_user_id)!==owner)throw Error("ROOM_DELETE_OWNER_INVALID");
+  const pub=await loadRoomPublication(owner,id);
+  return {revision:pub.roomRevision,terminal:["finished","cancelled"].includes(pub.status),destinations:pub.destinations};
+ }
+ const r=await pool.query("SELECT d.delivery_id,d.status,d.telegram_message_id,d.owner_delete_revision,d.owner_delete_kind,t.board_key,t.purpose,t.chat_id,t.message_thread_id,t.title AS topic_title "+
+  "FROM posting_deliveries d JOIN posting_topics t ON t.topic_id=d.posting_topic_id WHERE d.source_type='announcement' AND d.source_id=$1 AND d.owner_user_id=$2 AND d.owner_delete_kind='room' ORDER BY d.delivery_id",[String(id),owner]);
+ const rows=r.rows as TerminalReceipt[];
+ if(!rows.length||rows.some(x=>x.status!=="archived"))throw Error("ROOM_DELETE_ARCHIVE_NOT_CONFIRMED");
+ const revision=Number(rows[0]!.owner_delete_revision);
+ if(!Number.isSafeInteger(revision)||revision<=0||rows.some(x=>Number(x.owner_delete_revision)!==revision))throw Error("ROOM_DELETE_ARCHIVE_STALE");
+ for(const x of rows)assertRoomDeletionReceipt(x);
+ return {revision,terminal:true,destinations:rows.map(x=>({chatId:Number(x.chat_id),threadId:Number(x.message_thread_id),messageId:Number(x.telegram_message_id),topicTitle:String(x.topic_title)}))};
+}
+export function terminalRoomDeletionKeyboard(id:number,destinations:RoomPublication["destinations"]){
+ const rows:Array<Array<ReturnType<typeof Markup.button.callback>|ReturnType<typeof Markup.button.url>>>=[
+  [colored("🗑 削除","room:published:delete:"+id,"danger")]];
+ appendRoomNavigation(rows,destinations);
+ return Markup.inlineKeyboard(rows);
+}
+async function deleteTerminalRoomPosts(telegram:Telegram,owner:number,id:number,revision:number):Promise<void>{
+ const c=await pool.connect();
+ let rows:TerminalReceipt[]=[];
+ try{
+  await c.query("BEGIN");
+  const source=await c.query("SELECT a.owner_user_id,a.status AS announcement_status,r.room_id,r.revision,r.status FROM announcement_posts a JOIN room_posts r ON r.room_id=a.room_id AND r.owner_user_id=a.owner_user_id WHERE a.announcement_id=$1 FOR UPDATE OF a,r",[id]);
+  const room=source.rows[0];
+  if(room&&(Number(room.owner_user_id)!==owner||Number(room.revision)!==revision||!["finished","cancelled"].includes(room.status)||
+    !["finished","cancelled"].includes(room.announcement_status)))throw Error("ROOM_DELETE_STALE");
+  if(room){
+   const pending=await c.query("SELECT 1 FROM room_source_events e WHERE e.room_id=$1 AND (e.state<>'applied' OR EXISTS(SELECT 1 FROM room_status_message_edits q WHERE q.room_event_id=e.event_id AND q.state NOT IN ('confirmed','skipped'))) LIMIT 1",[room.room_id]);
+   if(pending.rows.length)throw Error("ROOM_DELETE_TERMINAL_SYNC_PENDING");
+  }
+  const r=await c.query("SELECT d.delivery_id,d.status,d.telegram_message_id,d.owner_delete_revision,d.owner_delete_kind,t.board_key,t.purpose,t.chat_id,t.message_thread_id,t.title AS topic_title "+
+   "FROM posting_deliveries d JOIN posting_topics t ON t.topic_id=d.posting_topic_id WHERE d.source_type='announcement' AND d.source_id=$1 AND d.owner_user_id=$2 ORDER BY d.delivery_id FOR UPDATE OF d",[String(id),owner]);
+  rows=r.rows as TerminalReceipt[];
+  if(!rows.length||rows.some(x=>room?x.status!=="sent":x.status!=="archived"||x.owner_delete_kind!=="room"||Number(x.owner_delete_revision)!==revision))
+   throw Error("ROOM_DELETE_RECEIPT_STALE");
+  for(const x of rows)assertRoomDeletionReceipt(x);
+  for(const x of rows){
+   const claim=await c.query("UPDATE posting_deliveries SET status='needs_reconcile',updated_at=NOW() WHERE delivery_id=$1 AND owner_user_id=$2 AND status=$3 RETURNING delivery_id",[x.delivery_id,owner,x.status]);
+   if(claim.rows.length!==1)throw Error("ROOM_DELETE_CLAIM_STALE");
+  }
+  await c.query("COMMIT");
+ }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
+ const dispatcher=createTelegramDispatcher(telegram);
+ for(const x of rows){
+  await dispatcher.cancel({chatId:Number(x.chat_id),threadId:Number(x.message_thread_id)},Number(x.telegram_message_id));
+  const done=await pool.query("UPDATE posting_deliveries SET status='deleted',updated_at=NOW() WHERE delivery_id=$1 AND owner_user_id=$2 AND status='needs_reconcile' RETURNING delivery_id",[x.delivery_id,owner]);
+  if(done.rows.length!==1)throw Error("ROOM_DELETE_ACK_UNCERTAIN");
+ }
+}
 /** Reuse MPB's Telegram dispatcher and its existing per-destination receipts.
  * An uncertain delete is never automatically repeated and each successful
  * destination remains recorded, even if another destination fails.
  */
 export async function deletePublishedRoom(telegram:Telegram,owner:number,
  announcementId:number,expectedRevision:number):Promise<void>{
+ const target=await loadRoomDeletionTarget(owner,announcementId);
+ if(target.revision!==expectedRevision)throw Error("ROOM_DELETE_STALE");
+ if(target.terminal)return deleteTerminalRoomPosts(telegram,owner,announcementId,expectedRevision);
  const pub=await loadRoomPublication(owner,announcementId);
- if(pub.roomRevision!==expectedRevision||
-   ["finished","cancelled"].includes(pub.status))
-  throw Error("ROOM_DELETE_STALE");
+ if(pub.roomRevision!==expectedRevision||["finished","cancelled"].includes(pub.status))throw Error("ROOM_DELETE_STALE");
  const rows=await pool.query(
   `SELECT d.delivery_id,d.posting_topic_id,d.telegram_message_id,
           t.board_key,t.purpose,t.chat_id,t.message_thread_id

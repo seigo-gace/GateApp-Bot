@@ -19,3 +19,8 @@ test("never sweep ROOM linked announcements: room purge owns them",()=>{
  assert.equal(shouldPurgeAnnouncement("finished",true,null,now),false);
  assert.equal(shouldPurgeAnnouncement("published",true,new Date(0),now),false);
 });
+
+test("expiry never disposes in-flight or uncertain source state",()=>{
+ for(const status of ["publishing","sync_error","needs_reconcile"])
+  assert.equal(shouldPurgeAnnouncement(status,false,new Date(0),now),false);
+});

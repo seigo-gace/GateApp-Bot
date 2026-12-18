@@ -181,6 +181,7 @@ function noticeHandlerFixture(options:{step?:string;data?:Record<string,unknown>
   }
   assert.equal(values[0],owner);
   assert.equal(values[2],draft.revision);
+  if(sql==="UPDATE public_post_drafts SET updated_at=NOW() WHERE owner_user_id=$1 AND module=$2 AND revision=$3 AND step NOT IN (\'cancelled\',\'published\',\'saved\') RETURNING owner_user_id")return {rows:[{owner_user_id:owner}]};
   if(sql==="UPDATE public_post_drafts SET data=jsonb_set(data,'{screenMessageId}',to_jsonb($4::integer),true) WHERE owner_user_id=$1 AND module=$2 AND revision=$3 RETURNING owner_user_id"){
    events.push(["bind",...values]);
    draft.data.screenMessageId=values[3];
@@ -329,7 +330,7 @@ for(const field of ["title","body"] as const){
    assert.deepEqual(f.draft.data,{...before,editField:field});
    assert.deepEqual(f.events[0]!.slice(1,5),[f.owner,"announcement",7,"awaiting_text"]);
    assert.deepEqual(f.events[1]!.slice(1,4),[f.owner,f.oldId,undefined]);
-   assert.equal(f.events[1]![4],field==="title"?"タイトルを入力してください。":"内容を入力してください。");
+   assert.equal(f.events[1]![4],field==="title"?"タイトルを入力してください。画面下の通常のメッセージ入力欄から1通で送信します。例：イベントのお知らせ":"内容を入力してください。画面下の通常のメッセージ入力欄から説明文を送信します。改行できます。");
    assert.equal(f.events[1]![5].reply_markup.inline_keyboard[0][0].callback_data,"post:announce:back:8");
    assert.deepEqual(f.answers,[[]]);
   }finally{f.restore();}
@@ -566,4 +567,45 @@ test("actual Telegraf HTTP transport sends Rich JSON and sticker attachment in o
   assert.ok(requestBody.includes('name="notice_sticker_0"; filename="sticker.png"'));
   assert.ok(!requestBody.includes('https://api.telegram.org/file/'));
  }finally{file.mock.restore();network.mock.restore();await new Promise<void>(resolve=>server.close(()=>resolve()));}
+});
+
+test("reopening notice text editing preserves the exact field, revision and return action",async()=>{
+ for(const [field,expected] of [["title","タイトルを入力してください。"],["body","内容を入力してください。"],["link","1行目：ボタン名"]] as const){
+  const f=noticeHandlerFixture({step:"awaiting_text",data:{editField:field}});
+  try{
+   const before=structuredClone(f.draft);
+   await f.start();
+   assert.deepEqual(f.draft,before);
+   assert.deepEqual(f.events.map(e=>e[0]),["plain-edit"]);
+   assert.ok(f.events[0]![4].includes(expected));
+   assert.equal(f.events[0]![5].reply_markup.inline_keyboard[0][0].callback_data,"post:announce:back:7");
+  }finally{f.restore();}
+ }
+});
+test("empty saved notice resumes initial input rather than a blank Rich preview",async()=>{
+ const f=noticeHandlerFixture({step:"saved",data:{title:"",body:"",text:"",media:[],editField:"title"}});
+ try{
+  await f.start();
+  assert.equal(f.draft.step,"awaiting_text");
+  assert.equal(f.draft.data.editField,"initial");
+  assert.deepEqual(f.events.map(e=>e[0]),["update","plain-edit"]);
+  assert.match(f.events[1]![4],/1行目：タイトル/);
+  assert.equal(f.events[1]![5].reply_markup.inline_keyboard[0][0].callback_data,"post:announce:cancel:8");
+ }finally{f.restore();}
+});
+
+test("reopening initial notice with media restores actual Rich preview, not the plain guide",async()=>{
+ const f=noticeHandlerFixture({step:"awaiting_text",data:{editField:"initial",title:"",body:"",text:""}});
+ try{
+  const before=structuredClone(f.draft);
+  await f.start();
+  assert.deepEqual(f.draft,before);
+  assert.deepEqual(f.events.map(e=>e[0]),["editMessageText"]);
+  const payload=f.events[0]![1];
+  assert.deepEqual(payload.rich_message.blocks.slice(8),[
+   {type:"photo",photo:{type:"photo",media:"photo_1"}},
+   {type:"video",video:{type:"video",media:"video_2"}}
+  ]);
+  assert.deepEqual(payload.reply_markup.inline_keyboard.flat().map((b:any)=>b.text),["投稿する","キャンセル","下書き保存"]);
+ }finally{f.restore();}
 });

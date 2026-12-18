@@ -83,13 +83,13 @@ export function validateNotice(data:NoticeDraft,ownerId:number):void{
   noticeLink(String(data.linkUrl));
  }
 }
-export function noticeCard(data:NoticeDraft,ownerId:number):string{
+export function noticeCard(data:NoticeDraft,ownerId:number,html=true):string{
  validateNotice(data,ownerId);
  const parts=noticeParts(data);
  const dt=(input:unknown)=>new Date(String(input)).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"});
  const lines=[data.kind==="preview"?"📅 予告":"📢 告知",
-  ...(parts.title?[escapeProfileHtml(parts.title)]:[]),
-  ...(parts.body?[escapeProfileHtml(parts.body)]:[])];
+  ...(parts.title?[html?escapeProfileHtml(parts.title):parts.title]:[]),
+  ...(parts.body?[html?escapeProfileHtml(parts.body):parts.body]:[])];
  if(data.eventAt)lines.push("開催："+dt(data.eventAt));
  if(data.deadlineAt)lines.push("受付終了："+dt(data.deadlineAt));
  return lines.join("\n");

@@ -16,10 +16,11 @@ export async function revisePublishedProfile(
  const topic=await getVerifiedTopic(topicId,"profile");
  const pubs=await listProfilePublications(ownerId);
  const existing=pubs.find(p=>p.chatId===topic.chatId&&p.threadId===topic.threadId);
- if(!existing)return null; // First publish handled by the shared MPB path.
- if(existing.status!=="published"||!Number.isSafeInteger(existing.messageId)||
+ if(!existing||(existing.status==="hidden"&&existing.removedByDelete===true))return null; // First publish handled by the shared MPB path.
+ const redacted=existing.status==="hidden"&&existing.removedByDelete!==true;
+ if((existing.status!=="published"&&!redacted)||!Number.isSafeInteger(existing.messageId)||
     existing.messageId<=0)throw Error("PROFILE_PUBLICATION_NEEDS_RECONCILE");
- if(existing.syncedRevision===profile.revision)return{
+ if(!redacted&&existing.syncedRevision===profile.revision)return{
   updated:false,chatId:topic.chatId,threadId:topic.threadId,messageId:existing.messageId,
  };
  if(existing.syncedRevision>profile.revision)throw Error("PROFILE_PUBLICATION_STALE");

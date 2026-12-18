@@ -67,6 +67,19 @@ export async function claimDelivery(
    messageId:row.telegram_message_id===null?null:Number(row.telegram_message_id)}};
  }catch(e){await cx.query("ROLLBACK");throw e;}finally{cx.release();}
 }
+/** Append exact Telegram receipts immediately after each acknowledged send.
+ * Partial/unknown deliveries retain the already known IDs, never guess siblings. */
+export async function recordDeliveryMessages(id:number,ids:readonly number[]):Promise<void>{
+ if(!Number.isSafeInteger(id)||id<=0||!ids.length||ids.some(n=>!Number.isSafeInteger(n)||n<=0)||new Set(ids).size!==ids.length)
+  throw Error("DELIVERY_MESSAGE_RECEIPT_INVALID");
+ const r=await pool.query(`UPDATE posting_deliveries
+  SET telegram_message_ids=COALESCE(telegram_message_ids,'[]'::jsonb)||$2::jsonb,updated_at=NOW()
+  WHERE delivery_id=$1 AND status='sending'
+    AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(COALESCE(telegram_message_ids,'[]'::jsonb)) AS old(value)
+      WHERE old.value IN (SELECT value FROM jsonb_array_elements($2::jsonb)))
+  RETURNING delivery_id`,[id,JSON.stringify(ids)]);
+ if(r.rows.length!==1)throw Error("DELIVERY_MESSAGE_RECEIPT_STALE");
+}
 export async function acknowledgeDelivery(id:number,messageId:number,renderedText:string):Promise<void>{
  if(!renderedText.trim()||renderedText.length>4096)throw new Error("MESSAGE_TEXT_INVALID");
  if(!Number.isSafeInteger(messageId)||messageId<=0)throw new Error("MESSAGE_ID_INVALID");

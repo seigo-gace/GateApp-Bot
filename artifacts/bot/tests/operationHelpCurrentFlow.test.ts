@@ -33,8 +33,8 @@ test("help keeps adopted 3 by 2 layout, not old profile/commands/URLs",()=>{
  const link=sectionText.link;
  assert.match(link,/1行目/);
  assert.match(link,/2行/);
- assert.match(link,/［▶］/);
- assert.match(link,/［▼］/);
+ assert.match(link,/［➡️］/);
+ assert.match(link,/［⬇️］/);
  assert.match(link,/［ボタンの追加］|［編集］/);
  assert.doesNotMatch(link,/表示名 \| https/);
 });
@@ -73,7 +73,11 @@ test("all five instructions are rich, stepwise and readable without developer te
  assert.match(sectionText.room,/自由参加/);
  assert.match(sectionText.room,/承認制/);
  assert.match(sectionText.announcement,/下書き保存/);
- assert.match(sectionText.link,/［▶］/);
- assert.match(sectionText.link,/［▼］/);
+ assert.match(sectionText.link,/［➡️］/);
+ assert.match(sectionText.link,/［⬇️］/);
  assert.match(sectionText.search,/条件クリア/);
 });
+
+test("input help points to the native message composer and gives a single-message instruction",()=>{assert.match(sectionText.profile,/通常のメッセージ入力欄/);assert.match(sectionText.profile,/1通にまとめて送信/);assert.match(sectionText.room,/通常のメッセージ入力欄/);});
+
+test("notice help and input instructions describe the adopted seven-field editor",()=>{const t=sectionText.announcement;assert.match(t,/通常のメッセージ入力欄/);assert.match(t,/［編集］［未登録］/);assert.match(t,/［投稿する］/);assert.match(t,/受付期限/);assert.doesNotMatch(t,/［📝 本文編集］|［📅 日時・受付］|［🔗 プロフ連携］/);});

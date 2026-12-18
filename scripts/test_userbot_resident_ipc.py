@@ -22,6 +22,9 @@ class MockClient:
     def is_connected(self):
         return True
 
+    async def get_me(self):
+        return SimpleNamespace(id=12345,bot=False)
+
     async def get_entity(self, name):
         assert name == "GayBBS_bot"
         return SimpleNamespace(bot=True)
@@ -34,6 +37,85 @@ class MockClient:
 
     async def send_message(self, bot, message):
         self.sent.append(message)
+
+
+class NativeCopyReceiptTests(unittest.TestCase):
+    def test_rich_flow_matches_actual_icon_prefixed_receipt(self):
+        from userbot_link_rich_flow_smoke import is_registered_receipt
+        def receipt(*labels):
+            # Telegram native copy exists in raw TL markup even when Telethon
+            # omits it from Message.buttons. A projected label is not proof.
+            raw = [SimpleNamespace(text=x) for x in labels]
+            projected = [x for x in raw if x.text != "📋 登録コードをコピー"]
+            return SimpleNamespace(buttons=[projected],
+                reply_markup=SimpleNamespace(rows=[SimpleNamespace(buttons=raw)]))
+        self.assertTrue(is_registered_receipt(receipt("📋 登録コードをコピー", "戻る", "新規作成", "編集")))
+        self.assertFalse(is_registered_receipt(receipt("登録コードをコピー", "新規作成", "編集")))
+        self.assertFalse(is_registered_receipt(receipt("📋 登録コードをコピー", "編集")))
+        self.assertFalse(is_registered_receipt(receipt("登録", "キャンセル")))
+        self.assertFalse(is_registered_receipt(SimpleNamespace(buttons=[[SimpleNamespace(text=x) for x in ("📋 登録コードをコピー","編集","新規作成")]],reply_markup=None)))
+
+    def test_copy_payload_without_rich_text_projection(self):
+        from userbot_link_photo_caption_smoke import registered_copy_code
+        code = "Abcdef123456ABCDEFxyz_--"
+        def receipt(*buttons):
+            return SimpleNamespace(raw_text="", reply_markup=SimpleNamespace(
+                rows=[SimpleNamespace(buttons=list(buttons))]))
+        valid = SimpleNamespace(text="📋 登録コードをコピー", copy_text="@GayBBS_bot "+code)
+        self.assertEqual(registered_copy_code(receipt(valid)), code)
+        class InlineButtonTypeCopy:
+            def __init__(self, copy_text):
+                self.copy_text = copy_text
+        nested = SimpleNamespace(text=valid.text, type=InlineButtonTypeCopy(valid.copy_text))
+        self.assertEqual(registered_copy_code(receipt(nested)), code)
+        self.assertIsNone(registered_copy_code(receipt(valid, nested)))
+        self.assertIsNone(registered_copy_code(receipt(SimpleNamespace(
+            text=valid.text, type=SimpleNamespace(copy_text=valid.copy_text)))))
+        self.assertIsNone(registered_copy_code(receipt(SimpleNamespace(
+            text=valid.text, type=InlineButtonTypeCopy("@Other_bot "+code)))))
+
+        self.assertIsNone(registered_copy_code(receipt(SimpleNamespace(text=valid.text))))
+        self.assertIsNone(registered_copy_code(receipt(valid, valid)))
+        self.assertIsNone(registered_copy_code(receipt(SimpleNamespace(
+            text=valid.text, copy_text="@Other_bot "+code))))
+        self.assertIsNone(registered_copy_code(SimpleNamespace(
+            raw_text="@GayBBS_bot "+code, reply_markup=None)))
+
+
+class PostingMenuContractTests(unittest.TestCase):
+    def test_room_and_resident_menu_match_actual_product_contract(self):
+        import ast
+        import re
+        from userbot_room_smoke import EXPECTED_MENU as room_menu
+        renderer = pathlib.Path(__file__).resolve().parents[1] / "artifacts/bot/src/services/menuPanelRenderer.ts"
+        match = re.search(r"APPROVED_POSTING_ROWS\s*=\s*(\[[\s\S]*?\])\s*as const;", renderer.read_text(encoding="utf-8"))
+        self.assertIsNotNone(match)
+        product_menu = ast.literal_eval(match.group(1))
+        self.assertEqual(room_menu, product_menu)
+        self.assertEqual(EXPECTED_MENU, product_menu)
+
+
+class HealthClientEvidenceTests(unittest.TestCase):
+    def test_cli_requires_connected_authorized_fingerprint(self):
+        import contextlib
+        import io
+        from unittest.mock import AsyncMock
+        import userbot_test_client as cli
+        good = {"status": "PASS", "authorized": True, "connected": True,
+                "account_fingerprint": "0123456789abcdef"}
+        cases = [(good, 0), ({**good, "connected": False}, 2),
+                 ({**good, "authorized": False}, 2),
+                 ({**good, "account_fingerprint": None}, 2),
+                 ({**good, "account_fingerprint": "invalid"}, 2)]
+        for result, expected in cases:
+            with self.subTest(result=result):
+                output = io.StringIO()
+                with patch("sys.argv", ["userbot_test_client.py", "health"]), \
+                     patch.object(cli, "invoke", new=AsyncMock(return_value=result)), \
+                     contextlib.redirect_stdout(output):
+                    self.assertEqual(cli.main(), expected)
+                self.assertEqual("USERBOT_TEST_RESULT=PASS" in output.getvalue(), expected == 0)
+                self.assertEqual("USERBOT_ACCOUNT_FINGERPRINT=" in output.getvalue(), expected == 0)
 
 
 class ResidentSafetyTests(unittest.TestCase):
@@ -400,9 +482,11 @@ class ResidentRoomSafetyTests(unittest.TestCase):
 
     def test_missing_new_input_deletion_fails_and_still_cancels(self):
         client = RoomClient(input_deleted=False)
-        with self.assertRaisesRegex(RuntimeError, "ROOM_INPUT_MESSAGE_NOT_DELETED"):
-            asyncio.run(process_request(
-                client, {"request_id": "room-private-2", "action": "room_private_smoke"}))
+        result = asyncio.run(process_request(
+            client, {"request_id": "room-private-2", "action": "room_private_smoke"}))
+        self.assertEqual(result["status"], "FAIL")
+        self.assertEqual(result["error"], "ROOM_INPUT_MESSAGE_NOT_DELETED")
+        self.assertEqual(result["request_id"], "room-private-2")
         self.assertEqual(client.state, "menu")
         self.assertEqual(len(client.sent), 2)
 
@@ -626,5 +710,226 @@ class NativePaidVideoReadbackTests(unittest.TestCase):
         self.assertEqual(c.calls,0)
 
 
+
+class TumblrResidentAcceptanceTests(unittest.TestCase):
+    def test_tumblr_actions_delegate_only_fixed_private_manifest(self):
+        from unittest.mock import AsyncMock
+        client=MockClient()
+        for action in ("tumblr_gate_entry_smoke","tumblr_winner_dm_smoke"):
+            with patch("userbot_tumblr_campaign_smoke.run",new=AsyncMock(return_value={"status":"PASS"})) as run:
+                result=asyncio.run(process_request(client,{"request_id":"tumblr-test","action":action}))
+                self.assertEqual(result["status"],"PASS")
+                run.assert_awaited_once_with(client,action)
+            with self.assertRaises(ValueError):
+                asyncio.run(process_request(client,{"request_id":"tumblr-test","action":action,"user_id":"1"}))
+        self.assertEqual(client.sent,[])
+
+    def test_tumblr_dm_readback_requires_exact_private_test_account_and_message(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        import userbot_tumblr_campaign_smoke as smoke
+        client=MockClient()
+        client.get_me=AsyncMock(return_value=SimpleNamespace(id=123))
+        client.get_entity=AsyncMock(return_value=SimpleNamespace(id=7,bot=True,username="GayBBS_bot"))
+        client.get_messages=AsyncMock(return_value=[SimpleNamespace(id=92,out=False,sender_id=7,raw_text="企画「TEST-no-prize-abcdef012345」の結果：当選")])
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory)
+            (root/"bug_report_userbot_account.txt").write_text("123")
+            with patch.object(smoke,"SECRETS",root),patch.object(smoke,"manifest",return_value={"campaign":"TEST-no-prize-abcdef012345","message_id":27}):
+                result=asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
+                self.assertTrue(result["recipient_dm_visible"])
+                client.get_messages.assert_awaited_with(client.get_entity.return_value,limit=60)
+                client.get_messages.return_value[0].sender_id=9
+                with patch.object(smoke.asyncio,"sleep",new=AsyncMock()):
+                    with self.assertRaisesRegex(RuntimeError,"TUMBLR_TEST_DM_UNVERIFIED"):
+                        asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
+                client.get_messages.return_value[0].sender_id=7
+                client.get_messages.return_value.append(SimpleNamespace(id=93,out=False,sender_id=7,raw_text="企画「TEST-no-prize-abcdef012345」の結果：当選"))
+                with self.assertRaisesRegex(RuntimeError,"TUMBLR_TEST_DM_DUPLICATE"):
+                    asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
+
+    def test_full_winner_readback_requires_exact_bound_claim_payload(self):
+        import hashlib
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        import userbot_tumblr_campaign_smoke as smoke
+        title="TEST-no-prize-abcdef012345"
+        raw=f"企画「{title}」の結果：当選\n賞品：検証専用・賞品なし\n受取フォーム：https://tumblr.hentaigay.org/participate/claim?ticket="+("a"*43)
+        item={"campaign":title,"message_id":27,"receipt_digest":hashlib.sha256(raw.encode()).hexdigest()}
+        client=SimpleNamespace(get_me=AsyncMock(return_value=SimpleNamespace(id=123)),get_entity=AsyncMock(return_value=SimpleNamespace(id=7,bot=True,username="GayBBS_bot")),get_messages=AsyncMock(return_value=[SimpleNamespace(id=90,out=False,sender_id=7,raw_text=raw)]))
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory)
+            (root/"bug_report_userbot_account.txt").write_text("123")
+            with patch.object(smoke,"SECRETS",root),patch.object(smoke,"manifest",return_value=item),patch.object(smoke.asyncio,"sleep",new=AsyncMock()):
+                self.assertTrue(asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))["recipient_dm_visible"])
+                client.get_messages.return_value[0].raw_text=raw[:-1]+"b"
+                with self.assertRaisesRegex(RuntimeError,"TUMBLR_TEST_DM_UNVERIFIED"):
+                    asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
+                client.get_messages.return_value[0].raw_text=raw
+                client.get_messages.return_value.append(SimpleNamespace(id=91,out=False,sender_id=7,raw_text=raw))
+                with self.assertRaisesRegex(RuntimeError,"TUMBLR_TEST_DM_DUPLICATE"):
+                    asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
+
+    def test_notification_only_readback_requires_neutral_exact_payload(self):
+        import hashlib
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        import userbot_tumblr_campaign_smoke as smoke
+        import pathlib, tempfile
+        title="TEST-no-prize-abcdef012345"
+        raw=f"企画「{title}」の抽選結果を確認できます。\nTumblrで本人認証して結果をご確認ください。\nhttps://tumblr.hentaigay.org/participate?link="+("a"*24)
+        item={"campaign":title,"message_id":27,"notification_only":True,"receipt_digest":hashlib.sha256(raw.encode()).hexdigest()}
+        client=SimpleNamespace(get_me=AsyncMock(return_value=SimpleNamespace(id=123)),get_entity=AsyncMock(return_value=SimpleNamespace(id=7,bot=True,username="GayBBS_bot")),get_messages=AsyncMock(return_value=[SimpleNamespace(id=90,out=False,sender_id=7,raw_text=raw)]))
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory)
+            (root/"bug_report_userbot_account.txt").write_text("123")
+            with patch.object(smoke,"SECRETS",root),patch.object(smoke,"manifest",return_value=item),patch.object(smoke.asyncio,"sleep",new=AsyncMock()):
+                self.assertTrue(asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))["recipient_dm_visible"])
+                client.get_messages.return_value[0].raw_text=raw.replace("抽選結果を確認できます。","当選しました。")
+                with self.assertRaisesRegex(RuntimeError,"TUMBLR_TEST_DM_UNVERIFIED"):
+                    asyncio.run(smoke.run(client,"tumblr_winner_dm_smoke"))
+
 if __name__ == "__main__":
     unittest.main()
+
+class CurrentNoticeAndCreatorContractTests(unittest.TestCase):
+    def test_notice_requires_exact_actual_rich_actions_and_footer(self):
+        from userbot_notice_rich_smoke import FIELDS, FOOTER, TEST_TITLE, verify_preview, media_seen
+        buttons=[[SimpleNamespace(text=x) for x in FOOTER[0]]]
+        def message(actions, title=TEST_TITLE):
+            return SimpleNamespace(buttons=buttons,raw_text=title,to_dict=lambda:{"rich_message":{"blocks":[{"data":("post:announce:"+a+":7").encode()} for a in actions]+[{"_":"Photo"},{"_":"Document","mime_type":"video/mp4"}]}})
+        actual=message(FIELDS)
+        self.assertEqual(set(verify_preview(actual)),FIELDS)
+        self.assertTrue(media_seen(actual,"photo"))
+        self.assertTrue(media_seen(actual,"video"))
+        with self.assertRaisesRegex(RuntimeError,"NOTICE_RICH_ACTIONS_NOT_OBSERVED"):
+            verify_preview(message({"title"}))
+        with self.assertRaisesRegex(RuntimeError,"NOTICE_FIXTURE_PREVIEW_MISSING"):
+            verify_preview(message(FIELDS,"unrelated draft"))
+
+    def test_creator_only_uses_observed_callback_data(self):
+        from userbot_creator_navigation_smoke import cb
+        b=SimpleNamespace(data=b"menu:video")
+        m=SimpleNamespace(buttons=[[b,SimpleNamespace(data=b"menu:video:unknown")]])
+        self.assertIs(cb(m,b"menu:video"),b)
+        self.assertIsNone(cb(m,b"menu:listing"))
+        self.assertIsNone(cb(m,b"menu:purchase"))
+
+    def test_creator_active_pack_resume_requires_editor_controls(self):
+        from userbot_creator_navigation_smoke import pack_editor
+        def message(keys):
+            return SimpleNamespace(buttons=[[SimpleNamespace(data=k) for k in keys]])
+        self.assertTrue(pack_editor(message([b"pk:add|r42",b"pk:save|r42",b"pk:cancel|r42"])))
+        self.assertFalse(pack_editor(message([b"pk:home|r42",b"pk:new|r42"])))
+        self.assertFalse(pack_editor(message([b"pk:add|r42",b"pk:cancel|r42"])))
+
+    def test_creator_resume_back_only_accepts_exact_revisioned_callback(self):
+        from userbot_creator_navigation_smoke import cb
+        good=SimpleNamespace(data=b"pk:home|r42")
+        wrong=SimpleNamespace(data=b"pk:home|r0")
+        m=SimpleNamespace(buttons=[[wrong,good]])
+        self.assertIs(cb(m,b"pk:home"),good)
+        self.assertIsNone(cb(m,b"pk:cancel"))
+
+class GaybbsSearchNavigationDispatchTests(unittest.TestCase):
+    def test_only_allowlisted_private_search_smoke_is_dispatched(self):
+        from unittest.mock import AsyncMock
+        with patch("userbot_gaybbs_navigation_smoke.run",new=AsyncMock(return_value={"status":"PASS","steps":["fixture"]})) as run:
+            result=asyncio.run(process_request(MockClient(),{"request_id":"search-private-ci","action":"gaybbs_search_navigation_smoke"}))
+            self.assertEqual(result["action"],"gaybbs_search_navigation_smoke")
+            self.assertEqual(result["status"],"PASS")
+            run.assert_awaited_once_with(unittest.mock.ANY,"search")
+    def test_health_fingerprint_is_stable_and_not_plain_id(self):
+        c=MockClient()
+        a=asyncio.run(process_request(c,{"request_id":"health-a","action":"health"}))
+        b=asyncio.run(process_request(c,{"request_id":"health-b","action":"health"}))
+        self.assertRegex(a["account_fingerprint"],r"^[a-f0-9]{16}$")
+        self.assertEqual(a["account_fingerprint"],b["account_fingerprint"])
+        self.assertEqual(a["gaybbs_acceptance_protocol"],1)
+        self.assertEqual(a["gaybbs_action_count"],102)
+        from userbot_resident_ipc import ACTIONS
+        self.assertIn("gaybbs_report43_smoke", ACTIONS)
+        self.assertNotIn("12345",a["account_fingerprint"])
+
+class GaybbsNavigationCoverageTests(unittest.TestCase):
+    def test_cases_use_fixed_dispatch_and_reject_arbitrary_case(self):
+        from unittest.mock import AsyncMock
+        from userbot_gaybbs_navigation_smoke import run
+        self.assertEqual(asyncio.run(run(MockClient(),"arbitrary"))["status"],"FAIL")
+        for case in ("help","profile","utilities"):
+            action="gaybbs_"+case+"_navigation_smoke"
+            with patch("userbot_gaybbs_navigation_smoke.run",new=AsyncMock(return_value={"status":"PASS","steps":["fixture"]})) as runner:
+                result=asyncio.run(process_request(MockClient(),{"request_id":"case-ci","action":action}))
+                self.assertEqual(result["action"],action)
+                runner.assert_awaited_once_with(unittest.mock.ANY,case)
+    def test_callback_must_be_observed_and_unique(self):
+        from userbot_gaybbs_navigation_smoke import callback,rows
+        b=SimpleNamespace(text="戻る",data=b"help:back:8")
+        msg=SimpleNamespace(buttons=[[b]])
+        self.assertIs(callback(msg,"戻る",rb"help:back:[0-9]+"),b)
+        with self.assertRaisesRegex(RuntimeError,"OBSERVED_CALLBACK"):
+            callback(msg,"戻る",rb"pc:[0-9]+:back")
+        msg.buttons=[[b,b]]
+        with self.assertRaisesRegex(RuntimeError,"OBSERVED_CALLBACK"):
+            callback(msg,"戻る",rb"help:back:[0-9]+")
+        msg.reply_markup=SimpleNamespace(rows=[SimpleNamespace(buttons=[SimpleNamespace(text="コピー")])])
+        self.assertEqual(rows(msg),[["コピー"]])
+    def test_stale_screen_and_duplicate_replacement_are_not_pass(self):
+        from unittest.mock import AsyncMock
+        from userbot_gaybbs_navigation_smoke import Flow,fingerprint
+        m=SimpleNamespace(id=4,out=False,sender_id=7,raw_text="old",buttons=[])
+        n=SimpleNamespace(id=5,out=False,sender_id=7,raw_text="new",buttons=[])
+        client=SimpleNamespace(get_messages=AsyncMock(return_value=[m]))
+        flow=Flow(client,SimpleNamespace(id=7))
+        with patch("userbot_gaybbs_navigation_smoke.asyncio.sleep",new=AsyncMock()):
+            with self.assertRaisesRegex(RuntimeError,"FRESH_SCREEN_MISSING"):
+                asyncio.run(flow.wait({4:fingerprint(m)},lambda _:True))
+        client.get_messages.side_effect=lambda *a,**kw: m if "ids" in kw else [n]
+        with self.assertRaisesRegex(RuntimeError,"PREVIOUS_SCREEN_NOT_REMOVED"):
+            asyncio.run(flow.wait({4:fingerprint(m)},lambda _:True,4))
+    def test_notice_dispatch_uses_existing_fixture_factories(self):
+        from unittest.mock import AsyncMock
+        with patch("userbot_gaybbs_navigation_smoke.assert_test_account",new=AsyncMock()), patch("userbot_notice_rich_smoke.run",new=AsyncMock(return_value={"status":"PASS","steps":["fixture"]})) as runner:
+            result=asyncio.run(process_request(MockClient(),{"request_id":"notice-ci","action":"gaybbs_notice_private_smoke"}))
+            self.assertEqual(result["action"],"gaybbs_notice_private_smoke")
+            _,photo,video=runner.call_args.args
+            self.assertEqual(photo().read(8),b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(video().read(8)[4:],b"ftyp")
+
+    def test_every_profile_tag_page_has_a_bounded_action(self):
+        from userbot_gaybbs_navigation_smoke import TAG_CASES
+        from userbot_resident_ipc import ACTIONS
+        from unittest.mock import AsyncMock
+        self.assertEqual(len(TAG_CASES),28)
+        for case in TAG_CASES:
+            action="gaybbs_"+case+"_smoke"
+            self.assertIn(action,ACTIONS)
+            with patch("userbot_gaybbs_navigation_smoke.run",new=AsyncMock(return_value={"status":"PASS","steps":["fixture"]})) as runner:
+                result=asyncio.run(process_request(MockClient(),{"request_id":"tag-ci","action":action}))
+                self.assertEqual(result["action"],action)
+                runner.assert_awaited_once_with(unittest.mock.ANY,case)
+        with self.assertRaisesRegex(ValueError,"ACTION_NOT_ALLOWLISTED"):
+            asyncio.run(process_request(MockClient(),{"request_id":"bad-tag","action":"gaybbs_profile_tag_like_7_0_smoke"}))
+    def test_fixture_profile_rejects_other_profile_and_publication(self):
+        from userbot_gaybbs_navigation_smoke import fixture_profile,TEST_PROFILE_TITLE
+        msg=SimpleNamespace(raw_text="プロフィール｜相手募集と共通入力\nタイトル："+TEST_PROFILE_TITLE,buttons=[])
+        self.assertTrue(fixture_profile(msg))
+        msg.buttons=[[SimpleNamespace(text="🗑 投稿を削除")]]
+        self.assertFalse(fixture_profile(msg))
+        msg.buttons=[];msg.raw_text="プロフィール｜相手募集と共通入力\nタイトル：別のプロフィール"
+        self.assertFalse(fixture_profile(msg))
+
+    def test_dedicated_account_guard_preserves_unregistered_or_different_account(self):
+        from userbot_gaybbs_navigation_smoke import assert_test_account
+        import os
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory)
+            with patch("userbot_session.SECRETS",root):
+                with self.assertRaisesRegex(RuntimeError,"TEST_ACCOUNT_NOT_REGISTERED"):
+                    asyncio.run(assert_test_account(MockClient()))
+                record=root/"bug_report_userbot_account.txt"
+                record.write_text("99999\n");os.chmod(record,0o600)
+                with self.assertRaisesRegex(RuntimeError,"TEST_ACCOUNT_MISMATCH"):
+                    asyncio.run(assert_test_account(MockClient()))
+                record.write_text("12345\n")
+                asyncio.run(assert_test_account(MockClient()))

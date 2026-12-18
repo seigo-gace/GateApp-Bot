@@ -1,6 +1,6 @@
 import type { Telegraf } from "telegraf";
 import { pool } from "../db/index.js";
-import type { BoardKey,PostPurpose } from "../services/topicRouting.js";
+import { bindingThreadId, type BoardKey, type PostPurpose } from "../services/topicRouting.js";
 
 /** The only candidate board identities. Incoming actual chat.id is checked,
  * and no URL suffix is treated as a Telegram message_thread_id.
@@ -18,8 +18,9 @@ export function registerTopicBindingHandlers(bot:Telegraf):void{
   bot.command(command,async ctx=>{
    if(ctx.chat.type!=="supergroup"||!ctx.from)return;
    const board=BOARDS[String(ctx.chat.id)];
-   const thread=(ctx.message as {message_thread_id?:number}).message_thread_id;
-   if(!board||!Number.isSafeInteger(thread)||!thread||thread<=0){
+   const message=ctx.message as {message_thread_id?:number;is_topic_message?:boolean};
+   const thread=bindingThreadId(purpose,ctx.chat.is_forum===true,message.message_thread_id,message.is_topic_message===true);
+   if(!board||thread===undefined){
      await ctx.reply("この既存トピックを確認できません。登録を拒否しました。");
      return;
    }

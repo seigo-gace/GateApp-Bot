@@ -7,6 +7,7 @@ or generic Telegram API proxy. Socket is not exposed to the network.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import pathlib
@@ -16,17 +17,22 @@ import struct
 from typing import Any
 
 from userbot_session import SECRETS
+from userbot_gaybbs_navigation_smoke import TAG_CASES, CHOICE_CASES, HELP_OPEN_CASES, SEARCH_CHOICE_CASES, SEARCH_TAG_CASES
+from userbot_room_smoke import resolve_posting_menu_after_start
+from userbot_gaybbs_public_acceptance import PUBLIC_CASES
 
 SOCKET_PATH = SECRETS / "userbot_verify.sock"
 MAX_REQUEST_BYTES = 2048
 MAX_RESPONSE_BYTES = 8192
+_ACCOUNT_SALT = os.urandom(32)
 REQUEST_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
-ACTIONS = frozenset({"health", "bot_start_menu", "help_button_burst_smoke", "profile_button_smoke", "link_button_smoke", "link_registration_smoke", "link_inline_query_smoke", "link_send_saved_smoke", "link_photo_caption_smoke", "link_video_caption_smoke", "link_rich_flow_smoke", "room_private_smoke", "room_public_readback", "room_public_post_smoke", "profile_topics_readback", "profile_topics_by_id", "bug_report_inbox_provision", "bug_report_delivery_smoke", "topic_entry_audit", "video_sale_readback", "video_sale_payment_form"})
+ACTIONS = frozenset({"creator_navigation_smoke", "health", "bot_start_menu", "help_button_burst_smoke", "profile_button_smoke", "link_button_smoke", "link_registration_smoke", "link_inline_query_smoke", "link_send_saved_smoke", "link_photo_caption_smoke", "link_video_caption_smoke", "link_rich_flow_smoke", "room_private_smoke", "gaybbs_search_navigation_smoke", "gaybbs_help_navigation_smoke", "gaybbs_profile_navigation_smoke", "gaybbs_utilities_navigation_smoke", "gaybbs_notice_private_smoke", "gaybbs_recruit_navigation_smoke", "gaybbs_profile_fixture_smoke", "gaybbs_report43_smoke", "room_public_readback", "room_public_post_smoke", "profile_topics_readback", "profile_topics_by_id", "bug_report_inbox_provision", "bug_report_inbox_recent", "bug_report_delivery_smoke", "topic_entry_audit", "video_sale_readback", "video_sale_payment_form", "tumblr_gate_entry_smoke", "tumblr_winner_dm_smoke", "spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"})
+ACTIONS = ACTIONS | frozenset("gaybbs_"+case+"_smoke" for case in TAG_CASES|CHOICE_CASES|HELP_OPEN_CASES|SEARCH_CHOICE_CASES|SEARCH_TAG_CASES) | frozenset("gaybbs_public_"+case+"_smoke" for case in PUBLIC_CASES) | frozenset("gaybbs_existing_"+case+"_smoke" for case in ("room","link_text","link_photo","link_video","link_rich","bug_report"))
 # Project-approved groups only; never turn this into an arbitrary chat reader.
 ROOM_READ_CHATS = frozenset({-1003847210571, -1002373696859, -1003770334893})
 EXPECTED_MENU = [
     ["相手募集", "募集+Room", "告知/予告"],
-    ["プロフ作成", "クリエーター有料ビデオ投稿"],
+    ["プロフ作成", "クリエーター投稿"],
     ["🔗ボタン作成", "検索/フィルター"],
     ["雑談", "紹介/招待", "操作説明"],
     ["🐞 不具合を報告"],
@@ -56,9 +62,25 @@ async def process_request(client: Any, request: Any) -> dict[str, Any]:
         raise ValueError("ACTION_NOT_ALLOWLISTED")
     if not await client.is_user_authorized():
         raise RuntimeError("RESIDENT_USERBOT_NOT_AUTHORIZED")
+    if action == "creator_navigation_smoke":
+        from userbot_creator_navigation_smoke import run
+        return {"request_id":request_id,"action":action,**await run(client)}
     if action == "health":
+        me = await client.get_me()
+        if me is None or getattr(me, "bot", False) or type(me.id) is not int or me.id <= 0:
+            raise RuntimeError("USERBOT_ACCOUNT_ID_UNAVAILABLE")
+        fingerprint = hashlib.sha256(_ACCOUNT_SALT + str(me.id).encode("ascii")).hexdigest()[:16]
         return {"request_id": request_id, "action": action, "authorized": True,
-                "connected": bool(client.is_connected()), "status": "PASS"}
+                "connected": bool(client.is_connected()), "status": "PASS",
+                "account_fingerprint": fingerprint,
+                "gaybbs_acceptance_protocol": 1,
+                "gaybbs_action_count": sum(a.startswith("gaybbs_") for a in ACTIONS)}
+    if action in ("spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"):
+        from userbot_spoiler_acceptance import run
+        return {"request_id": request_id, "action": action, **await run(client, action)}
+    if action in ("tumblr_gate_entry_smoke","tumblr_winner_dm_smoke"):
+        from userbot_tumblr_campaign_smoke import run
+        return {"request_id":request_id,"action":action,**await run(client,action)}
     if action == "video_sale_payment_form":
         # Read-only payment offer. Never submit payments.sendStarsForm.
         from telethon import functions, types
@@ -161,6 +183,36 @@ async def process_request(client: Any, request: Any) -> dict[str, Any]:
             raise
         return {"request_id": request_id, "action": action, "status": "PASS",
                 "provisioned": True, "identity_unchanged": True}
+    if action == "bug_report_inbox_recent":
+        bot = await client.get_entity("GayBBS_bot")
+        if not getattr(bot, "bot", False):
+            raise RuntimeError("TARGET_NOT_BOT")
+        import re
+        from datetime import timezone
+
+        rows = []
+        for message in await client.get_messages(bot, limit=200):
+            if message.out:
+                continue
+            text = message.raw_text or ""
+            if "報告ID:" not in text or "報告内容:" not in text:
+                continue
+            match = re.search(r"報告ID:\s*([1-9][0-9]*)", text)
+            if not match:
+                continue
+            when = message.date
+            if when and when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            rows.append({
+                "report_id": match.group(1),
+                "message_id": message.id,
+                "at": when.isoformat() if when else None,
+                "preview": text.split("報告内容:", 1)[-1].strip()[:160],
+            })
+        return {
+            "request_id": request_id, "action": action, "status": "PASS",
+            "count": len(rows), "recent": rows[:15],
+        }
     if action == "profile_topics_by_id":
         # Compare exact DB-verified topic IDs with Telegram's existing forum API.
         # This Telethon runtime does not expose GetForumTopicsByIDRequest.
@@ -320,6 +372,40 @@ async def process_request(client: Any, request: Any) -> dict[str, Any]:
     if action == "link_registration_smoke":
         from userbot_link_flow_smoke import run
         return {"request_id": request_id, **await run(client)}
+    if action in {"gaybbs_existing_"+case+"_smoke" for case in ("room","link_text","link_photo","link_video","link_rich","bug_report")}:
+        from userbot_gaybbs_navigation_smoke import assert_test_account
+        await assert_test_account(client)
+        original={"room":"room_private_smoke","link_text":"link_registration_smoke",
+                  "link_photo":"link_photo_caption_smoke","link_video":"link_video_caption_smoke",
+                  "link_rich":"link_rich_flow_smoke","bug_report":"bug_report_delivery_smoke"}[action.removeprefix("gaybbs_existing_").removesuffix("_smoke")]
+        # Existing, independently bounded action; no untrusted method or args.
+        result=await process_request(client,{"request_id":request_id,"action":original})
+        return {**result,"request_id":request_id,"action":action}
+    if action.startswith("gaybbs_public_") and action.removeprefix("gaybbs_public_").removesuffix("_smoke") in PUBLIC_CASES:
+        from userbot_gaybbs_public_acceptance import run
+        return {"request_id":request_id,"action":action,**await run(client,action.removeprefix("gaybbs_public_").removesuffix("_smoke"))}
+    if action in {"gaybbs_recruit_navigation_smoke","gaybbs_profile_fixture_smoke","gaybbs_report43_smoke"} or action.removeprefix("gaybbs_").removesuffix("_smoke") in TAG_CASES|CHOICE_CASES|HELP_OPEN_CASES|SEARCH_CHOICE_CASES|SEARCH_TAG_CASES:
+        from userbot_gaybbs_navigation_smoke import run
+        case={"gaybbs_recruit_navigation_smoke":"recruit","gaybbs_profile_fixture_smoke":"profile_fixture"}.get(action,action.removeprefix("gaybbs_").removesuffix("_smoke"))
+        return {"request_id": request_id, "action": action, **await run(client,case)}
+    if action in {"gaybbs_search_navigation_smoke", "gaybbs_help_navigation_smoke", "gaybbs_profile_navigation_smoke", "gaybbs_utilities_navigation_smoke"}:
+        from userbot_gaybbs_navigation_smoke import run
+        case = {"gaybbs_search_navigation_smoke":"search","gaybbs_help_navigation_smoke":"help",
+                "gaybbs_profile_navigation_smoke":"profile","gaybbs_utilities_navigation_smoke":"utilities"}[action]
+        return {"request_id": request_id, "action": action, **await run(client,case)}
+    if action == "gaybbs_notice_private_smoke":
+        from userbot_gaybbs_navigation_smoke import assert_test_account
+        await assert_test_account(client)
+        import io, base64
+        from userbot_notice_rich_smoke import run
+        from userbot_link_photo_caption_smoke import png
+        from userbot_link_video_caption_smoke import VIDEO_BASE64
+        def photo():
+            f=io.BytesIO(png());f.name="notice-test.png";return f
+        def video():
+            f=io.BytesIO(base64.b64decode(VIDEO_BASE64));f.name="notice-test.mp4";return f
+        result=await run(client,photo,video)
+        return {**result,"request_id":request_id,"action":action}
     if action == "room_private_smoke":
         from userbot_room_smoke import run
         return {"request_id": request_id, **await run(client)}
@@ -371,14 +457,15 @@ async def process_request(client: Any, request: Any) -> dict[str, Any]:
     bot = await client.get_entity("GayBBS_bot")
     if not bot.bot:
         raise RuntimeError("TARGET_NOT_BOT")
+    from datetime import datetime, timezone, timedelta
+
     before = await client.get_messages(bot, limit=1)
     cursor = before[0].id if before else 0
+    clicked_at = datetime.now(timezone.utc)
     await client.send_message(bot, "/start")
-    for _ in range(12):
-        messages = await client.get_messages(bot, limit=12)
-        options = [m for m in messages if m.id > cursor and not m.out and m.buttons]
-        if options:
-            latest = max(options, key=lambda m: m.id)
+    for _ in range(25):
+        latest = await resolve_posting_menu_after_start(client, bot, cursor, clicked_at)
+        if latest:
             labels = [[b.text for b in row] for row in latest.buttons]
             if action == "help_button_burst_smoke":
                 # Fixed, private, read-only help navigation. Never publish,
@@ -453,6 +540,20 @@ async def process_request(client: Any, request: Any) -> dict[str, Any]:
     raise RuntimeError("BOT_START_RESPONSE_MISSING")
 
 
+def _telegram_safe_error(exc: BaseException) -> str:
+    name = type(exc).__name__
+    if name == "FloodWaitError":
+        seconds = getattr(exc, "seconds", None)
+        return f"FLOOD_WAIT_{seconds}" if isinstance(seconds, int) and seconds > 0 else "FLOOD_WAIT"
+    text = str(exc)
+    if text in {
+        "BOT_START_RESPONSE_MISSING", "PROFILE_MENU_LAYOUT_INVALID", "LINK_MENU_LAYOUT_INVALID",
+        "PROFILE_BUTTON_SCREEN_NOT_OPENED", "LINK_BUTTON_SCREEN_NOT_OPENED",
+    }:
+        return text
+    return ""
+
+
 async def serve_resident(client: Any, stop: asyncio.Event) -> None:
     if SOCKET_PATH.is_symlink():
         raise RuntimeError("USERBOT_IPC_SOCKET_SYMLINK_REFUSED")
@@ -478,7 +579,7 @@ async def serve_resident(client: Any, stop: asyncio.Event) -> None:
             async with lock:
                 response = await asyncio.wait_for(
                     process_request(client, request),
-                    timeout=95 if request.get("action") in {"room_public_post_smoke", "bug_report_delivery_smoke", "link_registration_smoke", "link_rich_flow_smoke", "link_photo_caption_smoke", "topic_entry_audit"} else 30)
+                    timeout=180 if str(request.get("action","")).startswith("gaybbs_") else 95 if request.get("action") in {"spoiler_ui_acceptance", "spoiler_expiry_begin", "spoiler_expiry_observe"} else (95 if request.get("action") in {"gaybbs_search_navigation_smoke", "room_public_post_smoke", "bug_report_delivery_smoke", "link_registration_smoke", "link_rich_flow_smoke", "link_photo_caption_smoke", "topic_entry_audit"} else 30))
         except Exception as exc:
             # Never surface raw Telethon errors: they can include group/user IDs.
             safe_codes = {
@@ -502,8 +603,12 @@ async def serve_resident(client: Any, stop: asyncio.Event) -> None:
                 "USERBOT_REPORT_E2E_INCOMPLETE", "USERBOT_BUG_REPORT_STALE_MENU_REMAINS",
                 "HELP_BURST_MENU_INVALID", "HELP_BURST_CALLBACK_FAILED",
                 "HELP_BURST_SCREEN_DUPLICATED", "HELP_BURST_SCREEN_MISSING",
+                "TUMBLR_TEST_MANIFEST_MISSING", "TUMBLR_TEST_MANIFEST_INVALID",
+                "TUMBLR_TEST_ACCOUNT_MISMATCH", "TUMBLR_TEST_STAGE_INVALID",
+                "TUMBLR_TEST_ENTRY_RECEIPT_MISSING", "TUMBLR_TEST_DM_DUPLICATE",
+                "TUMBLR_TEST_DM_UNVERIFIED",
             }
-            code = str(exc) if str(exc) in safe_codes else "INTERNAL"
+            code = str(exc) if str(exc) in safe_codes else _telegram_safe_error(exc) or "INTERNAL"
             response = {"status": "FAIL", "error": code}
         try:
             encoded = (json.dumps(response, ensure_ascii=False) + "\n").encode("utf-8")
