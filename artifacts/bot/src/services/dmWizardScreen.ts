@@ -58,8 +58,11 @@ export async function showWizardScreen(
  }
  const msg=await telegram.sendMessage(chatId,text,display);
  if(oldId&&oldId!==msg.message_id){
-  try{await telegram.deleteMessage(chatId,oldId);}
-  catch{console.warn("[WIZARD_PREVIOUS_SCREEN_DELETE_FAILED]");}
+  let deleted=false;
+  for(let attempt=0;attempt<2&&!deleted;attempt++){
+   try{await telegram.deleteMessage(chatId,oldId);deleted=true;}
+   catch{if(attempt===1)console.warn("[WIZARD_PREVIOUS_SCREEN_DELETE_FAILED]");}
+  }
  }
  return {messageId:msg.message_id,replaced:false};
 }

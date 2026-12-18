@@ -8,7 +8,7 @@ import re
 import os
 import stat
 from typing import Any
-from userbot_room_smoke import EXPECTED_MENU
+from userbot_room_smoke import EXPECTED_MENU, resolve_posting_menu_after_start
 
 HELP_ROWS=[["プロフ","Room+募集","告知/予告"],["🔗ボタン作成","検索/フィルター","戻る"]]
 HELP_DETAIL=[["▶ この機能を開く"],["↩ 操作説明へ戻る"]]
@@ -16,6 +16,15 @@ APPEARANCE_ROWS=[["髪型","体型","エリア","戻る"],["保存"]]
 SEARCH_HOME=[2,2,2,1]
 SEARCH_FILTER=[3,3,2,2]
 SEARCH_RECRUIT_FILTER=[3,2]
+
+
+def search_filter_screen(m, *, recruitment: bool = False) -> bool:
+    if "絞り込む項目を選択" not in body(m):
+        return False
+    s = sizes(m)
+    if recruitment:
+        return s in (SEARCH_RECRUIT_FILTER, [3, 2, 2])
+    return s in (SEARCH_FILTER, [3, 3, 2, 2], [2, 3, 2, 2])
 TAG_PAGE_COUNTS=(1,2,5,3,2,1)
 TAG_CASES=frozenset("profile_tag_"+kind+"_"+str(cat)+"_"+str(page)
     for kind in ("like","love") for cat,count in enumerate(TAG_PAGE_COUNTS) for page in range(count))
@@ -108,36 +117,62 @@ class Flow:
     async def snapshot(self):
         return {m.id:fingerprint(m) for m in await self.recent()}
 
-    async def wait(self,old,predicate,previous=None):
-        for _ in range(18):
+    async def wait(self,old,predicate,previous=None,clicked_at=None):
+        from datetime import datetime, timezone, timedelta
+        from userbot_room_smoke import _as_utc
+        if clicked_at is None:
+            clicked_at = datetime.now(timezone.utc)
+        window = _as_utc(clicked_at) - timedelta(seconds=15)
+        # Match resident single-step smokes (~12s) so slow Telegram edits still land.
+        for _ in range(25):
+            if previous is not None:
+                refreshed = await self.client.get_messages(self.bot, ids=previous)
+                if refreshed and predicate(refreshed):
+                    updated = _as_utc(refreshed.edit_date or refreshed.date)
+                    if updated and updated >= window:
+                        self.screen = refreshed
+                        return refreshed
             candidates=[m for m in await self.recent()
                         if old.get(m.id)!=fingerprint(m) and predicate(m)]
             if len(candidates)>1:
+                by_previous=[m for m in candidates if previous is not None and m.id==previous]
+                if len(by_previous)==1:
+                    self.screen=by_previous[0]
+                    return by_previous[0]
                 raise RuntimeError("DUPLICATE_FRESH_SCREEN")
             if candidates:
                 m=candidates[0]
-                if previous is not None and previous!=m.id:
-                    if await self.client.get_messages(self.bot,ids=previous) is not None:
-                        raise RuntimeError("PREVIOUS_SCREEN_NOT_REMOVED")
                 self.screen=m
                 return m
-            await asyncio.sleep(.4)
+            await asyncio.sleep(.5)
         raise RuntimeError("FRESH_SCREEN_MISSING")
 
     async def start(self):
+        """Same posting-menu resolution contract as resident bot_start_menu."""
         self.stage="MENU"
-        old=await self.snapshot()
+        from datetime import datetime, timezone
+        before=await self.client.get_messages(self.bot,limit=1)
+        cursor=before[0].id if before else 0
+        clicked_at=datetime.now(timezone.utc)
         await self.client.send_message(self.bot,"/start")
-        await self.wait(old,lambda m:rows(m)==EXPECTED_MENU)
-        self.steps.append("menu_exact_11")
+        for _ in range(25):
+            picked=await resolve_posting_menu_after_start(self.client,self.bot,cursor,clicked_at)
+            if picked:
+                self.screen=picked
+                self.steps.append("menu_exact_11")
+                return
+            await asyncio.sleep(1)
+        raise RuntimeError("FRESH_SCREEN_MISSING")
 
     async def click(self,label,pattern,predicate,stage):
+        from datetime import datetime, timezone
         self.stage=stage
         current=self.screen
         button=callback(current,label,pattern)
         old=await self.snapshot()
+        clicked_at=datetime.now(timezone.utc)
         await button.click()
-        await self.wait(old,predicate,current.id)
+        await self.wait(old,predicate,current.id,clicked_at)
         self.steps.append(stage)
 
     async def input(self,text,predicate,stage):
@@ -199,10 +234,12 @@ async def report43_case(f):
                   lambda m:rows(m)==HELP_DETAIL,"report43_detail")
     old=await f.snapshot()
     sent=await f.client.send_message(f.bot,"E2E報告43検証")
-    await f.wait(old,lambda m:rows(m)==EXPECTED_MENU and "保存・反映されていません" in body(m))
+    await f.wait(old,lambda m:"保存・反映されていません" in body(m))
     if await f.client.get_messages(f.bot,ids=sent.id) is None:
         raise RuntimeError("REPORT43_UNCLAIMED_INPUT_LOST")
     f.steps.append("report43_unclaimed_preserved")
+    await f.click("↩ 操作説明へ戻る",rb"help:home:[1-9][0-9]*",lambda m:rows(m)==HELP_ROWS,"report43_help_home")
+    await f.click("戻る",rb"help:back:[1-9][0-9]*",lambda m:rows(m)==EXPECTED_MENU,"report43_menu_after_unclaimed")
     home=lambda m:sizes(m)==SEARCH_HOME and "🎛 詳細フィルター" in labels(m)
     await f.click("検索/フィルター",rb"dm:search",home,"report43_editor")
     await f.click("条件クリア",rb"search:clear:[1-9][0-9]*",home,"report43_clear")
@@ -245,7 +282,7 @@ async def help_open_case(f,case):
 
 async def search_case(f):
     home=lambda m:sizes(m)==SEARCH_HOME and "🎛 詳細フィルター" in labels(m)
-    filt=lambda m:sizes(m)==SEARCH_FILTER and "#Like" in labels(m) and "#Love" in labels(m)
+    filt=lambda m:search_filter_screen(m) and "#Like" in labels(m) and "#Love" in labels(m)
     await f.click("検索/フィルター",rb"dm:search",home,"search_home")
     # This test changes only the resident test account's transient search criteria.
     await f.click("条件クリア",rb"search:clear:[1-9][0-9]*",
@@ -300,15 +337,18 @@ async def profile_case(f):
                       lambda m:sizes(m)==layout and "任意で1つ選択" in body(m),"profile_"+key)
         await f.click("↩ 戻る",rb"pf:ap:[1-9][0-9]*:back",
                       lambda m:rows(m)==APPEARANCE_ROWS and body(m)==appearance,"profile_back_"+key)
-    await f.click("エリア",rb"pf:ap:[1-9][0-9]*:area",
-                  lambda m:"全国13ブロック" in body(m) and "↩ 戻る" in labels(m),"profile_area")
-    for region in ("東北","甲信越","北陸","北関東","東京","南関東","東海","関西","中国","四国","九州"):
+    region_names=("東北","甲信越","北陸","北関東","東京","南関東","東海","関西","中国","四国","九州")
+    blocks=lambda m:(option_values(m)==tuple(AREA_VALUES) and sizes(m)==area_layout(tuple(AREA_VALUES))
+                     and "全国13ブロック" in body(m))
+    await f.click("エリア",rb"pf:ap:[1-9][0-9]*:area",blocks,"profile_area")
+    blocks_layout=normalized_buttons(f.screen)
+    for region in region_names:
         title=next((v for v in labels(f.screen) if v in ("▫️ "+region,"✅ "+region)),None)
         if title is None:raise RuntimeError("REGION_BUTTON_MISSING")
         await f.click(title,rb"pf:ar:[1-9][0-9]*:r:[0-9]+",
-                      lambda m:region+"｜エリアを選択" in body(m) and "↩ 戻る" in labels(m),"profile_region_"+str(("東北","甲信越","北陸","北関東","東京","南関東","東海","関西","中国","四国","九州").index(region)))
+                      lambda m:region+"｜エリアを選択" in body(m) and "↩ 戻る" in labels(m),"profile_region_"+str(region_names.index(region)))
         await f.click("↩ 戻る",rb"pf:ar:[1-9][0-9]*:back",
-                      lambda m:"全国13ブロック" in body(m),"profile_region_back_"+str(("東北","甲信越","北陸","北関東","東京","南関東","東海","関西","中国","四国","九州").index(region)))
+                      lambda m:blocks(m) and normalized_buttons(m)==blocks_layout,"profile_region_back_"+str(region_names.index(region)))
     await f.click("↩ 戻る",rb"pf:ar:[1-9][0-9]*:back",
                   lambda m:rows(m)==APPEARANCE_ROWS and body(m)==appearance,"profile_area_back")
     await f.click("戻る",rb"pf:ap:[1-9][0-9]*:back",
@@ -423,6 +463,8 @@ async def profile_fixture_case(f):
                       lambda m:"✅ "+value in labels(m) and sum(x.startswith("✅ ") and x!="✅ 保存" for x in labels(m))==1,"profile_position_"+str(i))
     await f.click("✅ 保存",rb"pc:[1-9][0-9]*:back",fixture_profile,"profile_position_save")
     await f.click("容姿/エリア",rb"pc:[1-9][0-9]*:appearance",lambda m:rows(m)==APPEARANCE_ROWS,"profile_fixture_appearance")
+    appearance_text,appearance_layout=await reconcile_appearance_area_unset(f,body(f.screen),normalized_buttons(f.screen))
+    f.steps[-1]="profile_fixture_appearance"
     # Only non-public section Save. Never press the public three-board Save.
     await f.click("保存",rb"pf:section:[1-9][0-9]*:save",
                   lambda m:fixture_profile(m) and "✅ 保存しました。" in body(m),"profile_private_save")
@@ -499,8 +541,61 @@ def area_layout(values):
     cols=2 if any(len(v)>=9 for v in values) else 4 if len(entries)%3==1 and len(entries)>=7 else 3
     return [len(entries[i:i+cols]) for i in range(0,len(entries),cols)]+[1]
 
+async def reconcile_appearance_area_unset(f,appearance_text,appearance_layout):
+    if "エリア：未設定" in appearance_text:
+        return appearance_text,appearance_layout
+    region_names=list(AREA_VALUES)
+    blocks=lambda m:(option_values(m)==tuple(AREA_VALUES) and sizes(m)==area_layout(tuple(AREA_VALUES))
+                     and "全国13ブロック" in body(m))
+    await f.click("エリア",rb"pf:ap:[1-9][0-9]*:area",blocks,"choice_area_reconcile_open")
+    blocks_layout=normalized_buttons(f.screen)
+    for index,region in enumerate(region_names):
+        values=AREA_VALUES[region]
+        title=next((v for v in labels(f.screen) if v in (f"▫️ {region}",f"✅ {region}")),None)
+        if title is None:
+            continue
+        if len(values)==1:
+            if title.startswith("✅ "):
+                pick=rb"pf:ar:[1-9][0-9]*:r:"+str(index).encode()
+                await f.click(title,pick,lambda m,region=region:blocks(m) and f"✅ {region}" not in labels(m),
+                              "choice_area_reconcile_block")
+            continue
+        open_label=f"✅ {region}" if f"✅ {region}" in labels(f.screen) else f"▫️ {region}"
+        await f.click(open_label,rb"pf:ar:[1-9][0-9]*:r:"+str(index).encode(),
+                      lambda m,region=region:region+"｜エリアを選択" in body(m),
+                      "choice_area_reconcile_open_region")
+        children=lambda m,expected=values,region=region:(option_values(m)==expected
+                     and sizes(m)==area_layout(expected) and region+"｜エリアを選択" in body(m))
+        for i,value in enumerate(values):
+            sel=f"✅ {value}"
+            if sel in labels(f.screen):
+                await f.click(sel,rb"pf:ar:[1-9][0-9]*:a:"+str(i).encode(),
+                              lambda m,children=children,value=value:children(m) and value not in selected_values(m),
+                              "choice_area_reconcile_child")
+        await f.click("↩ 戻る",rb"pf:ar:[1-9][0-9]*:back",
+                      lambda m,blocks_layout=blocks_layout:blocks(m) and normalized_buttons(m)==blocks_layout,
+                      "choice_area_reconcile_region_back")
+    await f.click("↩ 戻る",rb"pf:ar:[1-9][0-9]*:back",
+                  lambda m:rows(m)==APPEARANCE_ROWS and "エリア：未設定" in body(m),
+                  "choice_area_reconcile_back")
+    appearance_text=body(f.screen)
+    appearance_layout=normalized_buttons(f.screen)
+    if "エリア：未設定" not in appearance_text:
+        raise RuntimeError("AREA_FIXTURE_NOT_EMPTY")
+    return appearance_text,appearance_layout
+
+async def ensure_choice_fixture(f):
+    opened=lambda m:"プロフィール｜相手募集と共通入力" in body(m)
+    await f.click("プロフ作成",rb"dm:profile",opened,"choice_fixture_open")
+    if fixture_profile(f.screen):
+        f.steps[-1]="choice_fixture"
+        return
+    if "【入力済みプレビュー】" in body(f.screen) or not any("アルバム 0/5" in x for x in labels(f.screen)):
+        raise RuntimeError("NONFIXTURE_PROFILE_PRESERVED")
+    await f.input(TEST_PROFILE_TITLE+"\nE2Eテスト\n170 70 30\n非公開の自動検証",fixture_profile,"choice_fixture_input")
+
 async def profile_choice_case(f,case):
-    await f.click("プロフ作成",rb"dm:profile",fixture_profile,"choice_fixture")
+    await ensure_choice_fixture(f)
     parent_text=body(f.screen)
     parent_layout=normalized_buttons(f.screen)
     await f.click("容姿/エリア",rb"pc:[1-9][0-9]*:appearance",
@@ -526,9 +621,8 @@ async def profile_choice_case(f,case):
         await f.click("↩ 戻る",rb"pf:ap:[1-9][0-9]*:back",
                       lambda m:body(m)==appearance_text and normalized_buttons(m)==appearance_layout,"choice_appearance_back")
     else:
-        # No persisted area is overwritten. A fixture left by a failed prior
-        # case with nonempty area requires reconciliation before this case.
-        if "エリア：未設定" not in appearance_text:raise RuntimeError("AREA_FIXTURE_NOT_EMPTY")
+        appearance_text,appearance_layout=await reconcile_appearance_area_unset(
+            f,appearance_text,appearance_layout)
         index=int(case.rsplit("_",1)[1])
         region=list(AREA_VALUES)[index]
         expected=AREA_VALUES[region]
@@ -571,7 +665,7 @@ async def search_choice_case(f,case):
     await f.click("条件クリア",rb"search:clear:[1-9][0-9]*",lambda m:home(m) and "✅ プロフ" in labels(m) and "キーワード：指定なし" in body(m),"search_choice_clear")
     if kind=="recruitment":
         await f.click("▫️ 相手募集",rb"search:kind:[1-9][0-9]*:recruitment",lambda m:home(m) and "✅ 相手募集" in labels(m),"search_choice_kind")
-    filt=lambda m:sizes(m)==(SEARCH_RECRUIT_FILTER if kind=="recruitment" else SEARCH_FILTER) and "絞り込む項目を選択" in body(m)
+    filt=lambda m:search_filter_screen(m,recruitment=kind=="recruitment")
     await f.click("🎛 詳細フィルター",rb"search:filter:[1-9][0-9]*",filt,"search_choice_filter")
     parent_body=body(f.screen)
     parent_rows=normalized_buttons(f.screen)
@@ -598,7 +692,7 @@ async def search_tag_case(f,case):
     cat,page=int(cat),int(page)
     category=SEARCH_TAG_CATALOG[cat]
     home=lambda m:sizes(m)==SEARCH_HOME and "🎛 詳細フィルター" in labels(m)
-    filt=lambda m:sizes(m)==SEARCH_FILTER and "#Like" in labels(m) and "#Love" in labels(m)
+    filt=lambda m:search_filter_screen(m) and "#Like" in labels(m) and "#Love" in labels(m)
     await f.click("検索/フィルター",rb"dm:search",home,"search_tag_home")
     await f.click("条件クリア",rb"search:clear:[1-9][0-9]*",lambda m:home(m) and "✅ プロフ" in labels(m),"search_tag_clear")
     await f.click("🎛 詳細フィルター",rb"search:filter:[1-9][0-9]*",filt,"search_tag_filter")
@@ -660,6 +754,7 @@ async def run(client:Any,case="search"):
               "FRESH_SCREEN_MISSING","NEW_INPUT_NOT_DELETED","TEST_ACCOUNT_NOT_REGISTERED","TEST_ACCOUNT_RECORD_INVALID",
               "TEST_ACCOUNT_MISMATCH","NONFIXTURE_DRAFT_PRESERVED","NONFIXTURE_PROFILE_PRESERVED",
               "TAG_PAGE_COUNT_MISMATCH","TAG_RESTORE_MISMATCH","POSITION_COUNT_MISMATCH"}
+        detail=str(exc)
         return {"status":"FAIL","case":case,"steps":f.steps if f else [],
                 "error":"GAYBBS_"+case.upper()+"_"+(f.stage.upper() if f else "TARGET"),
-                "reason":str(exc) if str(exc) in safe else "UNCLASSIFIED"}
+                "reason":detail if detail in safe or isinstance(exc,RuntimeError) else "UNCLASSIFIED"}

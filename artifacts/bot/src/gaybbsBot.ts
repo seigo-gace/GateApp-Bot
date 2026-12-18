@@ -51,14 +51,13 @@ import {registerBugReportHandlers,startBugReport,startBugReportDeliveryWorker} f
 import {registerUnclaimedDmTextHandlers} from "./bot/unclaimedDmTextHandlers.js";
 import {startTumblrBridge} from "./services/tumblrBridgeServer.js";
 import { handleTumblrEntryStart } from "./services/tumblrGateEntry.js";
+import { BARE_START_POSTING_TEXT } from "./services/dmBareStartPostingMenu.js";
 import {
-  BARE_START_POSTING_TEXT,
-  bareStartPostingExtra,
-  defaultBareStartChatId,
-} from "./services/dmBareStartPostingMenu.js";
-import { DM_POSTING_MENU_SCREEN_TEXT } from "./services/dmPostingMenuRestore.js";
-import { currentMenuOrigin } from "./services/menuOriginRepository.js";
-import { activateTopicDmEntry, currentTopicDmEntry } from "./services/topicDmEntry.js";
+  DM_POSTING_MENU_SCREEN_TEXT,
+  presentDmPostingMenu,
+} from "./services/dmPostingMenuRestore.js";
+import { getDmPostingMenuScreenId } from "./services/dmPostingMenuScreenRepository.js";
+import { activateTopicDmEntry } from "./services/topicDmEntry.js";
 
 const errorArchive=installGaybbsErrorArchive(process.env.GAYBBS_ERROR_ARCHIVE_DIR);
 async function main():Promise<void>{
@@ -147,9 +146,8 @@ async function main():Promise<void>{
   }
   if(ctx.startPayload?.startsWith("p_")){
    try {
-    const origin=await activateTopicDmEntry(ctx.from.id,ctx.startPayload,ctx.telegram);
-    const keyboard=await bareStartPostingExtra(origin.chatId);
-    await ctx.reply(DM_POSTING_MENU_SCREEN_TEXT,keyboard);
+    await activateTopicDmEntry(ctx.from.id,ctx.startPayload,ctx.telegram);
+    await presentDmPostingMenu(ctx.telegram,ctx.from.id,DM_POSTING_MENU_SCREEN_TEXT);
    }catch{
     await ctx.reply("このトピックの投稿入口を確認できません。元の固定ボタンを利用してください。");
    }
@@ -179,11 +177,13 @@ async function main():Promise<void>{
    return;
   }
   if(ctx.startPayload==="search"){
-   await startSearchEditor(ctx.telegram,ctx.from.id,undefined,true);
+   const menuScreen=await getDmPostingMenuScreenId(ctx.from.id);
+   await startSearchEditor(ctx.telegram,ctx.from.id,menuScreen??undefined,!menuScreen);
    return;
   }
   if(ctx.startPayload==="help"){
-   await startOperationHelp(ctx.telegram,ctx.from.id);
+   const menuScreen=await getDmPostingMenuScreenId(ctx.from.id);
+   await startOperationHelp(ctx.telegram,ctx.from.id,menuScreen??undefined);
    return;
   }
   if(ctx.startPayload?.startsWith("j_")){
@@ -220,9 +220,11 @@ async function main():Promise<void>{
     }else if(origin.feature==="link"){
      await startLinkEditor(ctx.telegram,ctx.from.id);
     }else if(origin.feature==="search"){
-     await startSearchEditor(ctx.telegram,ctx.from.id,undefined,true);
+     const menuScreen=await getDmPostingMenuScreenId(ctx.from.id);
+     await startSearchEditor(ctx.telegram,ctx.from.id,menuScreen??undefined,!menuScreen);
     }else if(origin.feature==="help"){
-     await startOperationHelp(ctx.telegram,ctx.from.id);
+     const menuScreen=await getDmPostingMenuScreenId(ctx.from.id);
+     await startOperationHelp(ctx.telegram,ctx.from.id,menuScreen??undefined);
     }else{
      await ctx.reply("この機能の公開準備が完了していません。");
     }
@@ -231,11 +233,7 @@ async function main():Promise<void>{
    }
    return;
   }
-  const origin=ctx.from?await currentMenuOrigin(ctx.from.id):null;
-  const topicOrigin=origin?null:await currentTopicDmEntry(ctx.from.id);
-  const chatId=defaultBareStartChatId(origin?.chatId??topicOrigin?.chatId);
-  const keyboard=await bareStartPostingExtra(chatId);
-  await ctx.reply(BARE_START_POSTING_TEXT,keyboard);
+  await presentDmPostingMenu(ctx.telegram,ctx.from.id,BARE_START_POSTING_TEXT);
  });
  // Both current and already-sent posting-menu buttons must use the same
  // user-visible private-editor path. Do not silently swallow DB/Telegram errors.

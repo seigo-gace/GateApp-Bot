@@ -24,6 +24,7 @@ PRIVATE_ACTIONS=(
     "gaybbs_help_navigation_smoke","gaybbs_utilities_navigation_smoke",
     "gaybbs_search_navigation_smoke","gaybbs_profile_navigation_smoke",
     "gaybbs_recruit_navigation_smoke","gaybbs_notice_private_smoke",
+    "gaybbs_report43_smoke",
 )
 FIXTURE_ACTIONS=("gaybbs_profile_fixture_smoke",)+tuple(
     "gaybbs_"+case+"_smoke" for case in sorted(TAG_CASES|CHOICE_CASES))
@@ -56,6 +57,8 @@ REQUIRED={
         {"profile_position_"+str(i) for i in range(7)},
     "gaybbs_notice_private_smoke":{"three_footer_seven_real_body_actions","exact_title_field_reentry_and_input_deleted",
         "participation_select_reset","rich_photo_and_input_deleted","rich_photo_video_and_input_deleted","cancel_menu_restored"},
+    "gaybbs_report43_smoke":{"menu_exact_11","report43_profile_input","report43_profile_input_input_deleted",
+        "report43_unclaimed_preserved","report43_input","report43_input_input_deleted","report43_back"},
 }
 
 def safe_steps(result):

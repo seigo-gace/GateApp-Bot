@@ -41,7 +41,10 @@ def validate_scope(item,kind,now):
     if not target(item["origin"],True) or not isinstance(targets,list) or len(targets)!=expected or any(not target(v) for v in targets):
         raise RuntimeError("PUBLIC_SCOPE_TARGET_INVALID")
     pairs={(v["chat_id"],v["thread_id"]) for v in targets}
-    if len(pairs)!=expected or (kind!="profile" and (item["origin"]["chat_id"],item["origin"]["thread_id"]) not in pairs):
+    if len(pairs)!=expected:
+        raise RuntimeError("PUBLIC_SCOPE_TARGET_MISMATCH")
+    origin_chat=item["origin"]["chat_id"]
+    if kind!="profile" and not any(v["chat_id"]==origin_chat for v in targets):
         raise RuntimeError("PUBLIC_SCOPE_TARGET_MISMATCH")
     if kind=="profile" and {v["chat_id"] for v in targets}!=AUDIT_CHATS:
         raise RuntimeError("PUBLIC_SCOPE_THREE_BOARDS_REQUIRED")

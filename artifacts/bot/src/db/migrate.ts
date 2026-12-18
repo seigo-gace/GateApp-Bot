@@ -320,6 +320,11 @@ export async function runMigrations(): Promise<void> {
         expires_at TIMESTAMPTZ NOT NULL,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      CREATE TABLE IF NOT EXISTS dm_posting_menu_screens (
+        owner_user_id BIGINT PRIMARY KEY CHECK (owner_user_id > 0),
+        screen_message_id BIGINT NOT NULL CHECK (screen_message_id > 0),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
       CREATE TABLE IF NOT EXISTS posting_topics (
         topic_id BIGSERIAL PRIMARY KEY,
         board_key TEXT NOT NULL CHECK (board_key IN ('area_bbs','video_chat','gay_board')),
