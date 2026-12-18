@@ -84,10 +84,14 @@ async def run_case(action: str) -> dict:
             return warm if "reason" in warm else {"status": "FAIL", "reason": "MENU_RESET_FAILED"}
         await asyncio.sleep(3)
     if action in PUBLIC_ACTIONS:
-        try:
-            provision_public(action)
-        except subprocess.CalledProcessError:
-            return {"status": "FAIL", "reason": "PUBLIC_SCOPE_PROVISION_FAILED", "steps": []}
+        for prov_attempt in range(3):
+            try:
+                provision_public(action)
+                break
+            except subprocess.CalledProcessError:
+                if prov_attempt + 1 >= 3:
+                    return {"status": "FAIL", "reason": "PUBLIC_SCOPE_PROVISION_FAILED", "steps": []}
+                await asyncio.sleep(2)
     for attempt in range(4):
         try:
             r = await invoke(action)

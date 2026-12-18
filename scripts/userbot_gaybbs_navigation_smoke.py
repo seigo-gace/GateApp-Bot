@@ -88,10 +88,26 @@ def body(m):
 def sizes(m):
     return [len(r) for r in rows(m)]
 
+def button_rows(m):
+    raw=getattr(getattr(m,"reply_markup",None),"rows",None)
+    if raw is not None:
+        return [row.buttons for row in raw]
+    return list(getattr(m,"buttons",None) or [])
+
 def callback(m,label,pattern):
-    found=[b for row in (getattr(m,"buttons",None) or []) for b in row
-           if b.text==label and isinstance(getattr(b,"data",None),bytes)
-           and re.fullmatch(pattern,b.data)]
+    found=[]
+    for row in button_rows(m):
+        for b in row:
+            text=getattr(b,"text",None)
+            if text is None and hasattr(b,"button"):
+                text=getattr(b.button,"text",None)
+            data=getattr(b,"data",None)
+            if data is None and hasattr(b,"button"):
+                data=getattr(b.button,"data",None)
+            if str(text)!=label or not isinstance(data,bytes):
+                continue
+            if re.fullmatch(pattern,data):
+                found.append(b)
     if len(found)!=1:
         raise RuntimeError("OBSERVED_CALLBACK_MISSING_OR_AMBIGUOUS")
     return found[0]

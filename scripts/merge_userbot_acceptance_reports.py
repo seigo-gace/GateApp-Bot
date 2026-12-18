@@ -11,9 +11,8 @@ OUT_DIR = ROOT / "deploy/state/gaybbs-userbot-acceptance"
 
 def main() -> int:
     merged: dict = {}
-    for path in sorted(OUT_DIR.glob("*.json")):
-        if path.name.startswith("merged-"):
-            continue
+    paths = [p for p in OUT_DIR.glob("*.json") if not p.name.startswith("merged-")]
+    for path in sorted(paths, key=lambda p: p.stat().st_mtime):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
