@@ -115,9 +115,10 @@ def callback(m,label,pattern):
 def fingerprint(m):
     # Used in memory only. Never emit raw messages or callback data.
     raw=m.to_dict() if callable(getattr(m,"to_dict",None)) else None
-    return (getattr(m,"edit_date",None),body(m),repr(raw) if raw is not None else
-            tuple(tuple((b.text,getattr(b,"data",None)) for b in row)
-                  for row in (getattr(m,"buttons",None) or [])))
+    btn_rows=[]
+    for row in button_rows(m):
+        btn_rows.append(tuple((getattr(b,"text",None),getattr(b,"data",None)) for b in row))
+    return (getattr(m,"edit_date",None),body(m),repr(raw) if raw is not None else tuple(btn_rows))
 
 class Flow:
     def __init__(self,client,bot):
@@ -139,8 +140,8 @@ class Flow:
         if clicked_at is None:
             clicked_at = datetime.now(timezone.utc)
         window = _as_utc(clicked_at) - timedelta(seconds=15)
-        # Match resident single-step smokes (~12s) so slow Telegram edits still land.
-        for _ in range(25):
+        # Match resident single-step smokes; allow slow in-place DM wizard edits.
+        for _ in range(40):
             if previous is not None:
                 refreshed = await self.client.get_messages(self.bot, ids=previous)
                 if refreshed and predicate(refreshed):

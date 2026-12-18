@@ -66,8 +66,10 @@ async def warm_menu() -> dict:
 
 def provision_public(action: str) -> None:
     kind = action.removeprefix("gaybbs_public_").removesuffix("_smoke")
+    py = ROOT / "deploy/.userbot-venv/bin/python"
+    exe = str(py if py.is_file() else sys.executable)
     subprocess.run(
-        [sys.executable, str(ROOT / "scripts/provision_public_acceptance_scope.py"), kind],
+        [exe, str(ROOT / "scripts/provision_public_acceptance_scope.py"), kind],
         check=True,
         cwd=str(ROOT),
     )
